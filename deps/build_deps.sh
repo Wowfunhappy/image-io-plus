@@ -202,7 +202,15 @@ build_brotli() {
 }
 
 build_lcms2() {
-    configure_build "$SRC" --disable-shared --enable-static --without-jpeg --without-tiff
+    # The library and its headers; lcms2's command-line utilities are not needed.
+    ( cd "$SRC"
+      CC="$CLANG/clang" AR="$CLANG/llvm-ar" RANLIB="$CLANG/llvm-ranlib" \
+      CFLAGS="$TARGET_CFLAGS" LDFLAGS="$TARGET_LDFLAGS" \
+          ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-shared --enable-static \
+              --without-jpeg --without-tiff --without-zlib
+      make -C src -j"$NCPU"
+      make -C src install
+      make -C include install )
 }
 
 build_libjxl() {

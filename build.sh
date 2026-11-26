@@ -86,6 +86,11 @@ build_WebP() {
         "$DEPS/@ARCH@/lib/libwebpmux.a $DEPS/@ARCH@/lib/libwebpdemux.a $DEPS/@ARCH@/lib/libwebp.a $DEPS/@ARCH@/lib/libsharpyuv.a"
 }
 
+build_AVIF() {
+    build_engine libAVIF "src/Engines/AVIF/AVIFEngine.c" \
+        "$DEPS/@ARCH@/lib/libavif.a $DEPS/@ARCH@/lib/libdav1d.a $DEPS/@ARCH@/lib/libaom.a $CXX_RUNTIME"
+}
+
 # build_adapter NAME "SOURCES" "LIBS" [extra compile flags]: an original ImageIO codec dylib's ABI.
 # Exports exactly the original's symbols, and loads libImageIOPlus so the registry hook is present
 # before ImageIO initializes. The load is weak: nothing is imported from it, and an adapter whose
@@ -130,7 +135,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP GIF Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF GIF Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

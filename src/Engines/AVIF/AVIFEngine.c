@@ -54,8 +54,9 @@ static void transformFor(const avifImage *image, IIOPlusTransform *t)
     }
     if (image->transformFlags & AVIF_TRANSFORM_IROT)
         t->quarterTurnsCCW = image->irot.angle & 3;
+    /* imir axis 0 exchanges top and bottom, 1 exchanges left and right (ISO/IEC 23008-12:2022). */
     if (image->transformFlags & AVIF_TRANSFORM_IMIR)
-        t->mirrorAxis = image->imir.axis ? 1 : 0;
+        t->mirrorAxis = image->imir.axis ? 0 : 1;
 }
 
 static void *parseAVIF(CFDataRef data, bool final, IIOSourceStatus *status)
@@ -247,22 +248,23 @@ static bool avifInit(IIOPluginRef plugin, size_t index)
 
 /* ---- destination ------------------------------------------------------------------------------ */
 
-/* irot/imir for an EXIF orientation: the transform that displays the stored image upright. */
+/* irot/imir for an EXIF orientation: the transform (rotation, then mirror) that displays the
+ * stored image upright. Mirror is in IIOPlusTransform terms (0 left-right, 1 top-bottom). */
 static void setOrientation(avifImage *image, int orientation)
 {
-    static const struct { int8_t rotation, mirror; } map[9] = {
+    static const struct { int8_t quarterTurnsCCW, mirror; } map[9] = {
         [1] = { 0, -1 }, [2] = { 0, 0 }, [3] = { 2, -1 }, [4] = { 0, 1 },
-        [5] = { 1, 0 }, [6] = { 3, -1 }, [7] = { 3, 0 }, [8] = { 1, -1 },
+        [5] = { 1, 1 }, [6] = { 3, -1 }, [7] = { 3, 1 }, [8] = { 1, -1 },
     };
     if (orientation < 2 || orientation > 8)
         return;
-    if (map[orientation].rotation) {
+    if (map[orientation].quarterTurnsCCW) {
         image->transformFlags |= AVIF_TRANSFORM_IROT;
-        image->irot.angle = (uint8_t)map[orientation].rotation;
+        image->irot.angle = (uint8_t)map[orientation].quarterTurnsCCW;
     }
     if (map[orientation].mirror >= 0) {
         image->transformFlags |= AVIF_TRANSFORM_IMIR;
-        image->imir.axis = (uint8_t)map[orientation].mirror;
+        image->imir.axis = map[orientation].mirror == 0 ? 1 : 0;
     }
 }
 
