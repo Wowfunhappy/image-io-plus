@@ -171,6 +171,41 @@ build_Types() {
     echo "    STAGED ImageIOPlusTypes.bundle"
 }
 
+# Spotlight metadata for the new types (the system's Image.mdimporter lists its types explicitly).
+build_Importer() {
+    local bundle="$STAGE/Library/Spotlight/ImageIOPlus.mdimporter" slices="" arch
+    rm -rf "$bundle"
+    mkdir -p "$bundle/Contents/MacOS"
+    for arch in $ARCHS; do
+        compile "$arch" "$OBJ/$arch/Importer/ImageIOPlusImporter.o" "$ROOT/src/SpotlightImporter/ImageIOPlusImporter.c"
+        "$CLANG" -arch "$arch" -bundle -mmacosx-version-min=10.9 -mlinker-version=241.8 -Wl,-dead_strip \
+            -Wl,-U,__availability_version_check -o "$OBJ/$arch/Importer/ImageIOPlus" "$OBJ/$arch/Importer/ImageIOPlusImporter.o" \
+            -framework ApplicationServices -framework CoreServices -framework CoreFoundation
+        slices="$slices $OBJ/$arch/Importer/ImageIOPlus"
+    done
+    lipo -create $slices -output "$bundle/Contents/MacOS/ImageIOPlus"
+    plutil -lint "$ROOT/src/SpotlightImporter/Info.plist" > /dev/null
+    cp "$ROOT/src/SpotlightImporter/Info.plist" "$bundle/Contents/Info.plist"
+    echo "    BUILT ImageIOPlus.mdimporter"
+}
+
+# Third-party license, copyright and patent notices for the libraries linked into the dylibs, one
+# folder per package, for the package's documentation. Not installed into /System.
+build_Licenses() {
+    local dest="$OUT/licenses" tree="$ROOT/deps/work/tree" dir name f
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    for dir in "$tree"/*/; do
+        name="$(basename "$dir")"
+        mkdir -p "$dest/$name"
+        for f in "$dir"LICENSE* "$dir"COPYING* "$dir"COPYRIGHT* "$dir"PATENTS* "$dir"README.ijg; do
+            [ -f "$f" ] && cp "$f" "$dest/$name/"
+        done
+        [ -n "$(ls "$dest/$name")" ] || { echo "no license file for $name"; return 1; }
+    done
+    echo "    COLLECTED $(ls "$dest" | wc -l | tr -d ' ') license folders"
+}
+
 # ---- gates ------------------------------------------------------------------------------------------
 
 # Every adapter exports exactly the original dylib's symbols, on both architectures.
@@ -189,10 +224,11 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
 done
 check_exports
+(cd "$STAGE" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256) > "$OUT/SHA256SUMS"
 echo "### build OK -> $STAGE"
