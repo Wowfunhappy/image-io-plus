@@ -7,8 +7,8 @@ fetch "https://www.nasm.us/pub/nasm/releasebuilds/$VERSION/nasm-$VERSION.tar.xz"
 WORK="$TBUILD/work/nasm"; rm -rf "$WORK"; mkdir -p "$WORK"
 tar xJf "$TBUILD/src/nasm-$VERSION.tar.xz" -C "$WORK"
 cd "$WORK/nasm-$VERSION"
-CC="$HOST_CC" CFLAGS="$HOST_CFLAGS" LDFLAGS="$HOST_LDFLAGS" ./configure --prefix="$TBUILD/nasm"
+CC="$HOST_CC" CFLAGS="$HOST_CFLAGS -Wno-error=attributes -Wno-error=ignored-attributes" LDFLAGS="$HOST_LDFLAGS" ./configure --prefix="$TBUILD/nasm"
 make -j"$NCPU" nasm ndisasm
 mkdir -p "$TBUILD/nasm/bin"; cp nasm ndisasm "$TBUILD/nasm/bin/"
-rm -rf "$WORK"
+cd "$TBUILD" && rm -rf "$WORK"
 "$TBUILD/nasm/bin/nasm" -v

@@ -13,5 +13,5 @@ cd "$WORK/Python-$VERSION"
     LDFLAGS="$HOST_LDFLAGS" --prefix="$TBUILD/python3" --without-ensurepip
 make -j"$NCPU"
 make install
-rm -rf "$WORK"
+cd "$TBUILD" && rm -rf "$WORK"
 "$TBUILD/python3/bin/python3" --version

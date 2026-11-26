@@ -1,0 +1,15 @@
+aligned_alloc() exists on macOS from 10.15; for older deployment targets libc++'s internal aligned
+allocation uses posix_memalign (10.6+), as it already does for Android before API 28.
+
+--- a/libcxx/src/include/aligned_alloc.h
++++ b/libcxx/src/include/aligned_alloc.h
+@@ -31,7 +31,8 @@
+   return ::_aligned_malloc(__size, __alignment);
+ 
+ // Android only provides aligned_alloc when targeting API 28 or higher.
+-#  elif !defined(__ANDROID__) || __ANDROID_API__ >= 28
++#  elif (!defined(__ANDROID__) || __ANDROID_API__ >= 28) &&                                                          \
++      !(defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101500)
+   // aligned_alloc() requires that __size is a multiple of __alignment,
+   // but for C++ [new.delete.general], only states "if the value of an
+   // alignment argument passed to any of these functions is not a valid

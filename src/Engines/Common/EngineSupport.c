@@ -1,0 +1,387 @@
+#include "EngineSupport.h"
+
+#include <libkern/OSAtomic.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+const IIOPlusHost *gIIOPlusHost;
+
+void IIOPlusEngineSetHost(const IIOPlusHost *host)
+{
+    gIIOPlusHost = host;
+}
+
+bool IIOPlusCheckGeometry(size_t width, size_t height, size_t bytesPerPixel, size_t *bytesPerRow, size_t *bytes)
+{
+    size_t row, total;
+    if (width == 0 || height == 0 || width > IIOPLUS_MAX_DIMENSION || height > IIOPLUS_MAX_DIMENSION)
+        return false;
+    if (!IIOPlusMul(width, bytesPerPixel, &row) || !IIOPlusAdd(row, 15, &row))
+        return false;
+    row &= ~(size_t)15;
+    if (row > 80000000 || !IIOPlusMul(row, height, &total) || total > IIOPLUS_MAX_DECODED_BYTES)
+        return false;
+    *bytesPerRow = row;
+    if (bytes)
+        *bytes = total;
+    return true;
+}
+
+/* ---- per-source state ------------------------------------------------------------------------ */
+
+#define IIOPLUS_SOURCE_MAGIC 0x494f2b53u /* 'IO+S' */
+
+static pthread_mutex_t gSourcesLock = PTHREAD_MUTEX_INITIALIZER;
+
+void IIOPlusSourceRetain(IIOPlusSource *source)
+{
+    OSAtomicIncrement32Barrier(&source->references);
+}
+
+void IIOPlusSourceRelease(IIOPlusSource *source)
+{
+    if (!source || OSAtomicDecrement32Barrier(&source->references) != 0)
+        return;
+    if (source->parsed && source->release)
+        source->release(source->parsed);
+    if (source->data)
+        CFRelease(source->data);
+    pthread_mutex_destroy(&source->lock);
+    source->magic = 0;
+    free(source);
+}
+
+static void releaseCachedSource(void *info)
+{
+    IIOPlusSourceRelease(info);
+}
+
+static CFDataRef copySessionData(IIOReadSessionRef session)
+{
+    size_t size = gIIOPlusHost->readSessionGetSize(session);
+    if (size == 0 || size > IIOPLUS_MAX_INPUT_BYTES)
+        return NULL;
+    CFMutableDataRef data = CFDataCreateMutable(kCFAllocatorDefault, (CFIndex)size);
+    if (!data)
+        return NULL;
+    CFDataSetLength(data, (CFIndex)size);
+    size_t got = gIIOPlusHost->readSessionGetBytesAtOffset(session, CFDataGetMutableBytePtr(data), 0, size);
+    if (got != size) {
+        CFRelease(data);
+        return NULL;
+    }
+    return data;
+}
+
+IIOPlusSource *IIOPlusSourceGet(IIOReadSessionRef session, IIOPlusFormat format,
+                                IIOPlusParseFunction parse, IIOPlusReleaseFunction release)
+{
+    if (!session || !gIIOPlusHost)
+        return NULL;
+    void *read = gIIOPlusHost->readSessionGetReadRef(session);
+    size_t size = gIIOPlusHost->readSessionGetSize(session);
+    bool final = gIIOPlusHost->readSessionIsFinal(session);
+
+    pthread_mutex_lock(&gSourcesLock);
+    IIOPlusSource *cached = read ? gIIOPlusHost->readGetInfo(read) : NULL;
+    bool cacheable = read && (!cached || cached->magic == IIOPLUS_SOURCE_MAGIC);
+    if (cacheable && cached && cached->format == format &&
+        (cached->final || (!final && (size_t)CFDataGetLength(cached->data) == size))) {
+        IIOPlusSourceRetain(cached);
+        pthread_mutex_unlock(&gSourcesLock);
+        return cached;
+    }
+
+    IIOPlusSource *source = calloc(1, sizeof *source);
+    CFDataRef data = source ? copySessionData(session) : NULL;
+    if (!data) {
+        free(source);
+        pthread_mutex_unlock(&gSourcesLock);
+        return NULL;
+    }
+    source->magic = IIOPLUS_SOURCE_MAGIC;
+    source->format = format;
+    source->data = data;
+    source->final = final;
+    source->release = release;
+    source->references = 1;
+    source->status = 0;
+    pthread_mutex_init(&source->lock, NULL);
+    source->parsed = parse(data, final, &source->status);
+    if (cacheable) {
+        IIOPlusSourceRetain(source); /* the read object's reference */
+        gIIOPlusHost->readSetInfo(read, source, releaseCachedSource);
+    }
+    pthread_mutex_unlock(&gSourcesLock);
+    return source;
+}
+
+/* ---- lazily decoded images ------------------------------------------------------------------- */
+
+typedef struct LazyImage {
+    IIOPlusImageDescription description;
+    pthread_mutex_t lock;
+    uint8_t *pixels;
+    bool attempted;
+} LazyImage;
+
+static const void *lazyGetBytePointer(void *info)
+{
+    LazyImage *image = info;
+    pthread_mutex_lock(&image->lock);
+    if (!image->attempted) {
+        image->attempted = true;
+        size_t bytes = image->description.bytesPerRow * image->description.height;
+        image->pixels = calloc(1, bytes);
+        if (image->pixels && !image->description.decode(image->description.context, image->pixels,
+                                                        image->description.bytesPerRow)) {
+            free(image->pixels);
+            image->pixels = NULL;
+        }
+        if (image->description.releaseContext)
+            image->description.releaseContext(image->description.context);
+        image->description.context = NULL;
+    }
+    const void *pixels = image->pixels;
+    pthread_mutex_unlock(&image->lock);
+    return pixels;
+}
+
+static void lazyReleaseBytePointer(void *info, const void *pointer)
+{
+}
+
+static void lazyReleaseInfo(void *info)
+{
+    LazyImage *image = info;
+    if (image->description.context && image->description.releaseContext)
+        image->description.releaseContext(image->description.context);
+    free(image->pixels);
+    pthread_mutex_destroy(&image->lock);
+    free(image);
+}
+
+CGImageRef IIOPlusCreateLazyImage(const IIOPlusImageDescription *description)
+{
+    size_t bytes;
+    LazyImage *image = NULL;
+    CGDataProviderRef provider = NULL;
+    CGImageRef result = NULL;
+    if (!IIOPlusMul(description->bytesPerRow, description->height, &bytes) || bytes > IIOPLUS_MAX_DECODED_BYTES)
+        goto fail;
+    image = calloc(1, sizeof *image);
+    if (!image)
+        goto fail;
+    image->description = *description;
+    pthread_mutex_init(&image->lock, NULL);
+    static const CGDataProviderDirectCallbacks callbacks = {
+        .version = 0,
+        .getBytePointer = lazyGetBytePointer,
+        .releaseBytePointer = lazyReleaseBytePointer,
+        .getBytesAtPosition = NULL,
+        .releaseInfo = lazyReleaseInfo,
+    };
+    provider = CGDataProviderCreateDirect(image, (off_t)bytes, &callbacks);
+    if (!provider) {
+        pthread_mutex_destroy(&image->lock);
+        free(image);
+        goto fail;
+    }
+    result = CGImageCreate(description->width, description->height, description->bitsPerComponent,
+                           description->bitsPerPixel, description->bytesPerRow, description->colorSpace,
+                           description->bitmapInfo, provider, NULL, true, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider); /* the image owns it; releaseInfo runs when it goes */
+    return result;
+fail:
+    if (description->releaseContext)
+        description->releaseContext(description->context);
+    return NULL;
+}
+
+/* ---- properties ------------------------------------------------------------------------------ */
+
+void IIOPlusSetNumber(CFMutableDictionaryRef dictionary, CFStringRef key, double value)
+{
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &value);
+    if (number) {
+        CFDictionarySetValue(dictionary, key, number);
+        CFRelease(number);
+    }
+}
+
+void IIOPlusSetInteger(CFMutableDictionaryRef dictionary, CFStringRef key, long long value)
+{
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &value);
+    if (number) {
+        CFDictionarySetValue(dictionary, key, number);
+        CFRelease(number);
+    }
+}
+
+void IIOPlusSetBasicProperties(CFMutableDictionaryRef properties, size_t width, size_t height,
+                               size_t depth, bool hasAlpha, bool gray, int orientation,
+                               CGColorSpaceRef colorSpace)
+{
+    if (!properties)
+        return;
+    IIOPlusSetInteger(properties, kCGImagePropertyPixelWidth, (long long)width);
+    IIOPlusSetInteger(properties, kCGImagePropertyPixelHeight, (long long)height);
+    IIOPlusSetInteger(properties, kCGImagePropertyDepth, (long long)depth);
+    CFDictionarySetValue(properties, kCGImagePropertyHasAlpha, hasAlpha ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(properties, kCGImagePropertyColorModel,
+                         gray ? kCGImagePropertyColorModelGray : kCGImagePropertyColorModelRGB);
+    if (orientation >= 1 && orientation <= 8)
+        IIOPlusSetInteger(properties, kCGImagePropertyOrientation, orientation);
+    if (colorSpace) {
+        CFStringRef name = CGColorSpaceCopyName(colorSpace);
+        if (name) {
+            CFDictionarySetValue(properties, kCGImagePropertyProfileName, name);
+            CFRelease(name);
+        }
+    }
+}
+
+/* ---- destinations ---------------------------------------------------------------------------- */
+
+static void unpremultiply8(uint8_t *pixels, size_t width, size_t height, size_t bytesPerRow)
+{
+    for (size_t y = 0; y < height; y++) {
+        uint8_t *p = pixels + y * bytesPerRow;
+        for (size_t x = 0; x < width; x++, p += 4) {
+            unsigned a = p[3];
+            if (a != 0 && a != 255) {
+                p[0] = (uint8_t)((p[0] * 255u + a / 2) / a);
+                p[1] = (uint8_t)((p[1] * 255u + a / 2) / a);
+                p[2] = (uint8_t)((p[2] * 255u + a / 2) / a);
+            }
+        }
+    }
+}
+
+static void unpremultiply16(uint8_t *pixels, size_t width, size_t height, size_t bytesPerRow)
+{
+    for (size_t y = 0; y < height; y++) {
+        uint16_t *p = (uint16_t *)(pixels + y * bytesPerRow);
+        for (size_t x = 0; x < width; x++, p += 4) {
+            uint32_t a = p[3];
+            if (a != 0 && a != 65535) {
+                for (int c = 0; c < 3; c++) {
+                    uint32_t v = (p[c] * 65535u + a / 2) / a;
+                    p[c] = (uint16_t)(v > 65535 ? 65535 : v);
+                }
+            }
+        }
+    }
+}
+
+bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowSixteen, IIOPlusRenderedImage *out)
+{
+    memset(out, 0, sizeof *out);
+    CGImageRef image = provider ? gIIOPlusHost->pixelDataProviderGetSourceImage(provider) : NULL;
+    if (!image)
+        return false;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+    bool hasAlpha = alpha != kCGImageAlphaNone && alpha != kCGImageAlphaNoneSkipFirst &&
+                    alpha != kCGImageAlphaNoneSkipLast;
+    CGColorSpaceRef source = CGImageGetColorSpace(image);
+    CGColorSpaceModel model = source ? CGColorSpaceGetModel(source) : kCGColorSpaceModelUnknown;
+    bool gray = model == kCGColorSpaceModelMonochrome && !hasAlpha && !CGImageIsMask(image);
+    bool sixteen = allowSixteen && CGImageGetBitsPerComponent(image) > 8;
+    size_t components = gray ? 1 : 4;
+    size_t bpc = sixteen ? 16 : 8;
+
+    CGColorSpaceRef space;
+    if (gray || model == kCGColorSpaceModelRGB)
+        space = CGColorSpaceRetain(source);
+    else
+        space = CGColorSpaceRetain(IIOPlusSRGBColorSpace());
+    if (!space)
+        return false;
+
+    size_t bytesPerRow, bytes;
+    if (!IIOPlusCheckGeometry(width, height, components * bpc / 8, &bytesPerRow, &bytes)) {
+        CGColorSpaceRelease(space);
+        return false;
+    }
+    uint8_t *pixels = calloc(1, bytes);
+    if (!pixels) {
+        CGColorSpaceRelease(space);
+        return false;
+    }
+    CGBitmapInfo info;
+    if (gray)
+        info = (CGBitmapInfo)kCGImageAlphaNone | (sixteen ? kCGBitmapByteOrder16Host : 0);
+    else
+        info = (CGBitmapInfo)(hasAlpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast) |
+               (sixteen ? kCGBitmapByteOrder16Host : 0);
+    CGContextRef context = CGBitmapContextCreate(pixels, width, height, bpc, bytesPerRow, space, info);
+    if (!context) {
+        free(pixels);
+        CGColorSpaceRelease(space);
+        return false;
+    }
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(context);
+    if (hasAlpha)
+        (sixteen ? unpremultiply16 : unpremultiply8)(pixels, width, height, bytesPerRow);
+
+    out->width = width;
+    out->height = height;
+    out->bytesPerRow = bytesPerRow;
+    out->pixels = pixels;
+    out->bitsPerComponent = bpc;
+    out->gray = gray;
+    out->hasAlpha = hasAlpha;
+    out->iccProfile = CGColorSpaceCopyICCProfile(space);
+    CGColorSpaceRelease(space);
+    return true;
+}
+
+void IIOPlusRenderedImageFree(IIOPlusRenderedImage *image)
+{
+    free(image->pixels);
+    if (image->iccProfile)
+        CFRelease(image->iccProfile);
+    memset(image, 0, sizeof *image);
+}
+
+static bool numberFrom(CFDictionaryRef dictionary, CFStringRef key, double *value)
+{
+    CFTypeRef number = dictionary ? CFDictionaryGetValue(dictionary, key) : NULL;
+    return number && CFGetTypeID(number) == CFNumberGetTypeID() &&
+           CFNumberGetValue(number, kCFNumberDoubleType, value);
+}
+
+double IIOPlusDestinationQuality(CFDictionaryRef imageProperties, CFDictionaryRef destinationProperties, double fallback)
+{
+    double quality;
+    if (numberFrom(imageProperties, kCGImageDestinationLossyCompressionQuality, &quality) ||
+        numberFrom(destinationProperties, kCGImageDestinationLossyCompressionQuality, &quality))
+        return quality < 0 ? 0 : quality > 1 ? 1 : quality;
+    return fallback;
+}
+
+int IIOPlusDestinationOrientation(CFDictionaryRef imageProperties)
+{
+    double orientation;
+    if (numberFrom(imageProperties, kCGImagePropertyOrientation, &orientation) && orientation >= 1 && orientation <= 8)
+        return (int)orientation;
+    return 1;
+}
+
+bool IIOPlusWriteAll(IIOWriteSessionRef session, const void *bytes, size_t length)
+{
+    const uint8_t *p = bytes;
+    while (length) {
+        size_t written = gIIOPlusHost->writeSessionPutBytes(session, p, length);
+        if (written == 0 || written > length)
+            return false;
+        p += written;
+        length -= written;
+    }
+    return true;
+}

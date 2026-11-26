@@ -1,0 +1,61 @@
+clock_gettime and CLOCK_MONOTONIC_RAW exist on macOS from 10.12. For older deployment targets
+system_clock and file_clock use gettimeofday (the existing fallback) and steady_clock uses
+mach_absolute_time.
+
+--- a/libcxx/src/chrono.cpp
++++ b/libcxx/src/chrono.cpp
+@@ -37,8 +37,14 @@
+ 
+ // OpenBSD and GPU do not have a fully conformant suite of POSIX timers, but
+ // it does have clock_gettime and CLOCK_MONOTONIC which is all we need.
+-#if defined(__APPLE__) || defined(__gnu_hurd__) || defined(__OpenBSD__) || defined(__AMDGPU__) ||                      \
+-    defined(__NVPTX__) || (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0)
++// clock_gettime is available on macOS from 10.12.
++#if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) &&                                    \
++    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101200
++#  define _LIBCPP_APPLE_NO_CLOCK_GETTIME
++#endif
++
++#if (defined(__APPLE__) && !defined(_LIBCPP_APPLE_NO_CLOCK_GETTIME)) || defined(__gnu_hurd__) ||                       \
++    defined(__OpenBSD__) || defined(__AMDGPU__) || defined(__NVPTX__) || (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0)
+ #  define _LIBCPP_HAS_CLOCK_GETTIME
+ #endif
+ 
+@@ -170,7 +176,21 @@
+ 
+ #if _LIBCPP_HAS_MONOTONIC_CLOCK
+ 
+-#  if defined(__APPLE__)
++#  if defined(_LIBCPP_APPLE_NO_CLOCK_GETTIME)
++
++// mach_absolute_time is monotonic; unlike CLOCK_MONOTONIC_RAW it does not advance while the system sleeps.
++static steady_clock::time_point __libcpp_steady_clock_now() {
++  static const mach_timebase_info_data_t timebase = [] {
++    mach_timebase_info_data_t t;
++    mach_timebase_info(&t);
++    return t;
++  }();
++  uint64_t ticks = mach_absolute_time();
++  uint64_t nanos = ticks / timebase.denom * timebase.numer + ticks % timebase.denom * timebase.numer / timebase.denom;
++  return steady_clock::time_point(nanoseconds(static_cast<nanoseconds::rep>(nanos)));
++}
++
++#  elif defined(__APPLE__)
+ 
+ // On Apple platforms, only CLOCK_UPTIME_RAW, CLOCK_MONOTONIC_RAW or
+ // mach_absolute_time are able to time functions in the nanosecond range.
+--- a/libcxx/src/filesystem/filesystem_clock.cpp
++++ b/libcxx/src/filesystem/filesystem_clock.cpp
+@@ -36,8 +36,10 @@
+ #  define _LIBCPP_HAS_TIMESPEC_GET
+ #endif
+ 
+-#if defined(__APPLE__) || defined(__gnu_hurd__) || defined(__AMDGPU__) || defined(__NVPTX__) ||                        \
+-    (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0)
++// clock_gettime is available on macOS from 10.12.
++#if (defined(__APPLE__) && !(defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) &&                                 \
++                             __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101200)) ||                               \
++    defined(__gnu_hurd__) || defined(__AMDGPU__) || defined(__NVPTX__) || (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0)
+ #  define _LIBCPP_HAS_CLOCK_GETTIME
+ #endif
+ 

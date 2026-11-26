@@ -12,5 +12,5 @@ cmake -S "$WORK/ninja-$VERSION" -B "$WORK/b" -DCMAKE_BUILD_TYPE=Release -DBUILD_
     -DCMAKE_INSTALL_PREFIX="$TBUILD/ninja"
 cmake --build "$WORK/b" -j"$NCPU"
 cmake --install "$WORK/b"
-rm -rf "$WORK"
+cd "$TBUILD" && rm -rf "$WORK"
 "$TBUILD/ninja/bin/ninja" --version

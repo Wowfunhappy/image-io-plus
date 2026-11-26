@@ -8,7 +8,7 @@ llvm_source_extract() {
     if [ ! -d "$LLVM_SRC/runtimes" ]; then
         mkdir -p "$TBUILD/work"
         tar xJf "$TBUILD/src/llvm-project-$LLVM_VERSION.src.tar.xz" -C "$TBUILD/work" \
-            llvm-project-$LLVM_VERSION.src/{cmake,libcxx,libcxxabi,libunwind,runtimes,llvm/cmake,llvm/utils/llvm-lit,third-party}
+            llvm-project-$LLVM_VERSION.src/{cmake,libc,libcxx,libcxxabi,libunwind,runtimes,llvm/cmake,llvm/utils/llvm-lit,third-party}
         local p
         for p in "$TOOLCHAIN"/patches/libcxx-*.patch; do
             patch -p1 --batch -d "$LLVM_SRC" < "$p"

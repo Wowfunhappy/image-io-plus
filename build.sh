@@ -1,0 +1,113 @@
+#!/bin/bash
+# Builds ImageIO Plus into build/stage/, laid out exactly as it installs:
+#   build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/*.dylib
+#   build/stage/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle
+# Requires toolchain/bootstrap.sh and deps/build_deps.sh to have run.
+#
+# Usage: ./build.sh [component ...]   (default: everything)
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$ROOT/toolchain/scripts/common.sh"
+
+OUT="$ROOT/build"
+OBJ="$OUT/obj"
+STAGE="$OUT/stage"
+RES_DIR=/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources
+RES="$STAGE$RES_DIR"
+DEPS="$ROOT/deps/build"
+CLANG="$TBUILD/clang/bin/clang"
+LIBCXX="$TBUILD/libcxx"
+ARCHS="i386 x86_64"
+mkdir -p "$OBJ" "$RES"
+
+HARDEN="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -ftrivial-auto-var-init=zero"
+WARN="-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror=implicit-function-declaration -Werror=return-type"
+COMMON_CFLAGS="-mmacosx-version-min=10.9 -O2 -fvisibility=hidden -fno-common $HARDEN $WARN"
+
+# compile ARCH OUTPUT SOURCE [flags...]
+compile() {
+    local arch="$1" output="$2" source="$3"; shift 3
+    mkdir -p "$(dirname "$output")"
+    case "$source" in
+        *.cc|*.cpp) "$CLANG" -x c++ -std=c++17 -arch "$arch" $COMMON_CFLAGS -fvisibility-inlines-hidden -faligned-allocation \
+                        -nostdinc++ -isystem "$LIBCXX/include/c++/v1" -I"$DEPS/$arch/include" "$@" -c "$source" -o "$output" ;;
+        *)          "$CLANG" -std=gnu11 -arch "$arch" $COMMON_CFLAGS -I"$DEPS/$arch/include" "$@" -c "$source" -o "$output" ;;
+    esac
+}
+
+# link_dylib NAME EXPORTS_FILE "OBJECTS" "LIBS" [ld flags...]
+#   one slice per arch from $OBJ/<arch>/<NAME>/*.o, then lipo; install name in ImageIO's Resources.
+link_dylib() {
+    local name="$1" exports="$2" libs="$3"; shift 3
+    local slices=""
+    for arch in $ARCHS; do
+        local objects
+        objects="$(ls "$OBJ/$arch/$name"/*.o)"
+        local archlibs="${libs//@ARCH@/$arch}"
+        "$CLANG" -arch "$arch" -dynamiclib -mmacosx-version-min=10.9 -mlinker-version=241.8 \
+            -install_name "$RES_DIR/$name.dylib" -compatibility_version 1.0.0 -current_version 1.0.0 \
+            -Wl,-exported_symbols_list,"$exports" -Wl,-dead_strip -Wl,-U,__availability_version_check \
+            -o "$OBJ/$arch/$name.dylib" $objects $archlibs "$@"
+        slices="$slices $OBJ/$arch/$name.dylib"
+    done
+    lipo -create $slices -output "$RES/$name.dylib"
+    echo "    LINKED $name.dylib"
+}
+
+CXX_RUNTIME="-nostdlib++ $LIBCXX/lib/libc++.a"
+FRAMEWORKS="-framework ApplicationServices -framework CoreFoundation"
+
+# ---- components -------------------------------------------------------------------------------------
+
+ENGINE_COMMON="src/Engines/Common/EngineSupport.c src/Engines/Common/Color.c src/Engines/Common/Exif.c"
+
+build_ImageIOPlus() {
+    for arch in $ARCHS; do
+        for f in src/ImageIOPlus/Host.c src/ImageIOPlus/Registry.c src/ImageIOPlus/Identify.c; do
+            compile "$arch" "$OBJ/$arch/libImageIOPlus/$(basename "${f%.*}").o" "$ROOT/$f"
+        done
+    done
+    link_dylib libImageIOPlus "$ROOT/src/ImageIOPlus/libImageIOPlus.exports" "" -framework CoreFoundation
+}
+
+build_engine() { # build_engine NAME "SOURCES" "LIBS" [extra compile flags]
+    local name="$1" sources="$2" libs="$3"; shift 3
+    for arch in $ARCHS; do
+        rm -rf "$OBJ/$arch/$name"
+        for f in $ENGINE_COMMON $sources; do
+            compile "$arch" "$OBJ/$arch/$name/$(basename "${f%.*}").o" "$ROOT/$f" "$@"
+        done
+    done
+    link_dylib "$name" "$ROOT/src/Engines/engine.exports" "$libs" $FRAMEWORKS
+}
+
+build_WebP() {
+    build_engine libWebP "src/Engines/WebP/WebPEngine.c" \
+        "$DEPS/@ARCH@/lib/libwebpmux.a $DEPS/@ARCH@/lib/libwebpdemux.a $DEPS/@ARCH@/lib/libwebp.a $DEPS/@ARCH@/lib/libsharpyuv.a"
+}
+
+# ---- gates ------------------------------------------------------------------------------------------
+
+# Every adapter exports exactly the original dylib's symbols, on both architectures.
+check_exports() {
+    local status=0 f name arch
+    for f in "$ROOT"/docs/abi/lib*.x86_64.exports; do
+        name="$(basename "$f" .x86_64.exports)"
+        [ -f "$RES/$name.dylib" ] || continue
+        for arch in $ARCHS; do
+            if ! diff <(nm -arch "$arch" -gU "$RES/$name.dylib" | awk '{print $3}' | sort) \
+                      "$ROOT/docs/abi/$name.$arch.exports" > /dev/null; then
+                echo "EXPORTS MISMATCH: $name ($arch)"; status=1
+            fi
+        done
+    done
+    return $status
+}
+
+COMPONENTS="${*:-ImageIOPlus WebP}"
+for component in $COMPONENTS; do
+    echo "### $component"
+    "build_$component"
+done
+check_exports
+echo "### build OK -> $STAGE"

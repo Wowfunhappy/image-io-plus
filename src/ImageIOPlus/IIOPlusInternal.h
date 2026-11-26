@@ -21,6 +21,18 @@ extern "C" {
 
 #define IIOPLUS_INTERFACE_VERSION 1
 
+/* Resource limits every engine enforces before allocating. ImageIO itself rejects geometry beyond
+ * 1,000,000 pixels per side and 80,000,000 bytes per row. */
+#define IIOPLUS_MAX_DIMENSION 1000000u
+#if __LP64__
+#define IIOPLUS_MAX_DECODED_BYTES ((size_t)2 << 30)     /* one decoded image */
+#define IIOPLUS_MAX_INPUT_BYTES ((size_t)1 << 30)       /* one source file */
+#else
+#define IIOPLUS_MAX_DECODED_BYTES ((size_t)512 << 20)
+#define IIOPLUS_MAX_INPUT_BYTES ((size_t)256 << 20)
+#endif
+#define IIOPLUS_MAX_FRAMES 100000u
+
 /* ImageIO's opaque types. */
 typedef struct IIOPlugin *IIOPluginRef;                 /* CGImagePlus: one image of a source */
 typedef struct IIOReadSession *IIOReadSessionRef;       /* CGImageReadSession */

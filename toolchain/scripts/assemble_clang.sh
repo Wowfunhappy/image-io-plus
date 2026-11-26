@@ -10,6 +10,10 @@ bunzip2 -c "$VENDOR/bin/clang-22.bz2" > "$OUT/bin/clang-22"
 chmod +x "$OUT/bin/clang-22"
 cp "$VENDOR/bin/llvm-ar" "$OUT/bin/"
 ( cd "$OUT/bin" && ln -sf clang-22 clang && ln -sf clang clang++ && ln -sf llvm-ar llvm-ranlib )
+# clang runs dsymutil after any one-step compile-and-link with -g; Xcode 6's cannot read clang 22's
+# objects, and nothing here ships dSYMs.
+printf '#!/bin/sh\nexit 0\n' > "$OUT/bin/dsymutil"
+chmod +x "$OUT/bin/dsymutil"
 cp -R "$VENDOR/lib" "$OUT/lib"
 ( cd "$OUT/lib"
   for base in libc++ libc++abi libunwind; do
