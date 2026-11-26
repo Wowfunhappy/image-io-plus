@@ -1,0 +1,13 @@
+The 10.9 SDK's <sys/_types/_mbstate_t.h> uses __darwin_mbstate_t without including
+<sys/_types.h>, which declares it; later SDKs include it from there.
+
+--- a/libcxx/include/__mbstate_t.h
++++ b/libcxx/include/__mbstate_t.h
+@@ -42,6 +42,7 @@
+ #elif __has_include(<bits/types/mbstate_t.h>)
+ #  include <bits/types/mbstate_t.h> // works on most Unixes
+ #elif __has_include(<sys/_types/_mbstate_t.h>)
++#  include <sys/_types.h> // the 10.9 SDK's _mbstate_t.h needs __darwin_mbstate_t declared first.
+ #  include <sys/_types/_mbstate_t.h> // works on Darwin
+ #elif __has_include_next(<wchar.h>)
+ #  include_next <wchar.h> // use the C standard provider of mbstate_t if present

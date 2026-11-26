@@ -1,0 +1,5 @@
+# Regenerable artifacts: rebuilt by toolchain/bootstrap.sh, deps/build_deps.sh and build.sh.
+/toolchain/build/
+/deps/build/
+/deps/work/
+/build/
