@@ -15,6 +15,7 @@
  */
 #include "Host.h"
 #include "Identify.h"
+#include "DNGGuard.h"
 
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -31,7 +32,7 @@ struct IIOPluginInfo {
     void (*addSourceProperties)(IIOReadSessionRef, IIOImageSourceRef, IIOSourceStatus *);
     size_t (*imageCount)(IIOReadSessionRef, IIOSourceStatus *);
     bool (*compareOptions)(CFDictionaryRef, CFDictionaryRef);
-    bool (*init)(IIOPluginRef, size_t index);
+    bool (*init)(IIOPluginRef, size_t index, void *context);
     void *initThumbnail;
     CFIndex maxDestinationImages;
     uint32_t destinationCapabilities;
@@ -105,7 +106,7 @@ static const IIOPlusFormatCallbacks *callbacksFor(IIOPlusFormat format)
         if (callbacks && callbacks->addSourceProperties)                                                \
             callbacks->addSourceProperties(session, source, status);                                    \
     }                                                                                                   \
-    static bool name##Init(IIOPluginRef plugin, size_t index)                                           \
+    static bool name##Init(IIOPluginRef plugin, size_t index, void *context)                            \
     {                                                                                                   \
         const IIOPlusFormatCallbacks *callbacks = callbacksFor(format);                                 \
         return callbacks && callbacks->init && callbacks->init(plugin, index);                          \
@@ -255,22 +256,77 @@ static void buildPluginListWithRecords(void)
 
 typedef void **(*GetRawPluginsInfoFunction)(int *total, int *firstGroup);
 static GetRawPluginsInfoFunction gGetRawPluginsInfo;
+static bool (*gRawDNGInit)(IIOPluginRef, size_t, void *);
+static bool gRawDNGGuardInstalled;
+
+static size_t readDNGSession(void *context, void *buffer, size_t offset, size_t count)
+{
+    return gHost.readSessionGetBytesAtOffset((IIOReadSessionRef)context, buffer, offset, count);
+}
+
+static bool guardedDNGInit(IIOPluginRef plugin, size_t index, void *context)
+{
+    IIOReadSessionRef session = gHost.pluginGetSession(plugin);
+    if (!session)
+        return false;
+    char reason[192];
+    size_t size = gHost.readSessionGetSize(session);
+    bool final = gHost.readSessionIsFinal(session);
+    if (!IIOPlusValidateDNG(size, readDNGSession, session, reason, sizeof reason)) {
+        if (final || getenv("IIOPLUS_DEBUG"))
+            IIOPlusLog("rejected DNG before RawCamera: %s", reason);
+        return false;
+    }
+    bool result = gRawDNGInit && gRawDNGInit(plugin, index, context);
+    if (getenv("IIOPLUS_DEBUG"))
+        IIOPlusLog("DNG guard accepted %zu bytes (final=%d); RawCamera Init returned %d", size, final, result);
+    return result;
+}
+
+static bool isDNGRecord(const IIOPluginInfo *record)
+{
+    return record && record->typeIdentifier && *record->typeIdentifier &&
+           CFEqual(*record->typeIdentifier, CFSTR("com.adobe.raw-image"));
+}
+
+static void installDNGGuard(void **raw, size_t rawCount)
+{
+    if (gRawDNGGuardInstalled)
+        return;
+    size_t count = 0, index = 0;
+    for (size_t i = 0; i < rawCount; i++) {
+        if (isDNGRecord(raw[i])) {
+            index = i;
+            count++;
+        }
+    }
+    if (count != 1) {
+        IIOPlusLog("RawCamera returned %zu DNG plug-in records; DNG guard is not installed", count);
+        return;
+    }
+    IIOPluginInfo *dng = raw[index];
+    gRawDNGInit = dng->init;
+    dng->init = guardedDNGInit;
+    gRawDNGGuardInstalled = true;
+}
 
 static void **rawPluginsInfo(int *total, int *firstGroup)
 {
     void **raw = gGetRawPluginsInfo(total, firstGroup);
     if (!raw || *total < 0 || *firstGroup < 0 || *firstGroup > *total)
         return raw;
+    size_t rawCount = (size_t)*total;
+    installDNGGuard(raw, rawCount);
     /* Called inside _InsertRAWFileFormats with _gPlugInLock held, before it reads _gPluginCount. */
     if (!gRegistered || !recordsAreAt(kImageIOOriginalPluginCount))
         return raw;
     static void **combined;
-    size_t rawCount = (size_t)*total;
     if (!combined) {
         combined = calloc(rawCount + kRecordCount, sizeof *combined);
         if (!combined)
             return raw;
-        memcpy(combined, raw, rawCount * sizeof *combined);
+        for (size_t i = 0; i < rawCount; i++)
+            combined[i] = raw[i];
         for (size_t i = 0; i < kRecordCount; i++)
             combined[rawCount + i] = &gRecords[i];
     }

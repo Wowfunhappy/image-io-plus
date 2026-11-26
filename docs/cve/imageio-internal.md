@@ -93,7 +93,7 @@ CVE counts are **publicly format-attributed** CVEs that are **unfixed on 10.9.5*
 | **FPX (FlashPix)** | 0 named post-2016 (4 QuickTime FPX 2016 + deep 2009–2013 history) | Heap overflow → RCE (historical) | none public | 2016 (QT) | Near-zero | **Disable** — complex OLE/structured-storage parser, obsolete |
 | **ICC profile (ColorSync)** | **11** | OOB **write** → RCE (7.8) | none public | 2025 | **Universal** (any image/PDF with an embedded profile) | **Reroute/harden** — parsed on nearly every image open; big recent RCE surface |
 | **EXIF / IPTC / XMP (metadata)** | 0 named, residual | OOB (class unknown) | none public | — | Universal (JPEG/TIFF/PSD/PNG) | **Harden** — runs even after codec swap; `[inferred]` risk |
-| **DNG / Camera RAW (RawCamera 5.06)** | **1** | OOB **write** → RCE | **Yes — exploited in the wild** (CVE-2025-43300) | 2025 | Low–medium (photographers) | **Disable RAW phase / reroute DNG** — only in-the-wild image bug on this list |
+| **DNG / Camera RAW (RawCamera 5.06)** | **1** | OOB **write** → RCE | **Yes — exploited in the wild** (CVE-2025-43300) | 2025 | Low–medium (photographers) | **Guarded on ImageIO paths** — DNG structure and lossless-JPEG sample layout are checked before RawCamera Init |
 | **CoreGraphics PDF + libJBIG2** | **~12** | Integer overflow / heap → RCE | **Yes — FORCEDENTRY (CVE-2021-30860)** | 2026 | High (every PDF in Preview/Safari/QuickLook) | **Out of ImageIO; flag for separate mitigation** — 0-click, weaponised |
 | JP2 / EXR / TIFF / JPEG / PNG / GIF | see other docs | — | — | — | varies | Handled by codec-dylib replacement (glue residual) |
 
@@ -105,8 +105,8 @@ CVE counts are **publicly format-attributed** CVEs that are **unfixed on 10.9.5*
 > not contain the ImageIO PICT decoder (`decodePICT`) that the 2020–2021 CVEs below were found in.
 > That decoder evidently arrived with macOS 10.15, when 32-bit code, QuickTime 7 and QuickDraw were
 > removed. On 10.9:
-> - In **x86_64** ImageIO, `__CGImagePluginIdentifyPICT` and `__CGImagePluginInitPICT` are stubs
->   that return false, so 64-bit ImageIO does not decode PICT at all. QTIF is the same.
+> - In **x86_64** ImageIO, the PICT, QTIF and FPX Identify/Init paths are stubs that return false,
+>   so 64-bit ImageIO does not decode any of the three.
 > - In **i386** ImageIO, PICT, QTIF and FPX hand off to `__CGImagePluginInitQT`, which uses
 >   QuickTime 7's graphics importers and QuickDraw.
 > - **64-bit applications** open PICT through AppKit's `NSPICTImageRep`. AppKit sends the data over
@@ -296,10 +296,26 @@ Nikon NEF/NRW, Sony ARW/SR2/SRF, Fuji RAF, Olympus ORF, Pentax PEF, Panasonic, S
 
 **[verified]** (Apple HT124927; Quarkslab patch analysis). This is the **only in-the-wild-exploited
 image bug** that is reachable through ImageIO on this machine, and the exact vulnerable class
-(lossless-JPEG component handling) is present in RawCamera 5.06. **Disable the RAW phase** (do not
-dlopen RawCamera, or neuter `_InsertRAWFileFormats`) unless the user needs RAW, in which case
-**reroute DNG/RAW to a hardened decoder** (e.g. LibRaw with bounds-checked lossless-JPEG) behind the
-plug-in ABI. This is the single most urgent item in this file.
+(lossless-JPEG component handling) is present in RawCamera 5.06.
+
+**Covered on ImageIO paths by M2 [verified locally].** ImageIO Plus replaces only RawCamera's DNG
+record Init pointer. Before calling Apple's original Init, it parses the classic-TIFF IFD/SubIFD
+graph with bounded arithmetic, validates every tile/strip offset and byte count, constrains image
+geometry and bit depth, and parses compression-7 JPEG frame headers. It rejects the vulnerable
+`SamplesPerPixel=2` / one-component lossless-JPEG pair and any disagreement in total sample count.
+It does not require component equality in general: the DNG specification permits a lossless-JPEG
+stream to rearrange width, height and components as long as the total samples match.
+
+Six known-good DNGs pass the gate. Two files supported by RawCamera 5.06 decode to identical hashes
+with and without it on i386 and x86_64; a Nikon NEF is also unchanged. Incremental loading rejects
+incomplete extents and succeeds on the final update. The GC-required and manual-memory test runs
+match on both architectures. The standalone guard passed 200,000 deterministic structural
+mutations across the two architectures. **[verified locally, 2026-11-26].**
+
+The boundary is intentionally ImageIO: Aperture/Core Image can invoke `CIRAWFilter` directly and
+bypass the plug-in record. Replacing RawCamera would break Aperture's editing workflow, so that
+direct, user-chosen RAW path remains unchanged; the untrusted Finder/QuickLook/Preview/Mail path is
+guarded.
 
 ### 8.2 CoreGraphics PDF + libJBIG2
 PDFs open 0-click in Preview, Safari and QuickLook, and `.ai` files route through ImageIO's AI/PDF
@@ -370,9 +386,9 @@ were not each re-verified against a second source. This supersedes the rougher ~
   metadata parsing `[inferred]` and named only EXIF/IPTC/XMP. The ICC profile parser (ColorSync on
   10.9) has **11 attributed CVEs, 5 of them RCE-class OOB writes (2022–2025)**, and runs on nearly
   every profiled image. It belongs alongside PICT/SGI in the ranked list.
-- **RawCamera/DNG (CVE-2025-43300) is confirmed in-the-wild and locally present.** §4.4 flagged it;
-  this file verifies the vulnerable lossless-JPEG class is in RawCamera 5.06 and marks it the single
-  most urgent item.
+- **RawCamera/DNG (CVE-2025-43300) is confirmed in-the-wild, locally present, and guarded on the
+  ImageIO path.** §4.4 flagged it; this file verifies the vulnerable lossless-JPEG class in
+  RawCamera 5.06 and records M2's compatibility boundary above.
 - **The §4.3 ranking otherwise holds:** PICT (8 CVEs, OOB writes) > SGI (now 4, with 2026 RCE) > PSD
   (2024 heap overflow) > MPO (2023 OOB read) > the obsolete group. No contradiction found; SGI's
   risk is higher than §4.3 implied because of the two 2026 CVEs, and FPX is called out as the

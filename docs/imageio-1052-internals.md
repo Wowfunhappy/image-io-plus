@@ -42,7 +42,10 @@ in with fixed arithmetic that assumes the 22-entry layout:
 Any record appended beyond index 21 before this runs is overwritten. ImageIO Plus therefore
 appends its records inside the `pthread_once`, and when the RAW phase runs it hands its records
 to ImageIO as the tail of the second RAW group with `_gPluginCount` set back to 22, so ImageIO's
-own splice places them (see `src/ImageIOPlus/registry.c`).
+own splice places them. It also replaces the DNG record's Init pointer in place with a validator
+that calls the original callback only after the source passes the DNG structural gate (see
+`src/ImageIOPlus/Registry.c`). Keeping the original record object matters: RawCamera's callback
+does not initialize correctly from a copied record. **[verified locally]**
 
 ## CGImagePluginInfo (13 pointer-sized slots; 0x34 on i386, 0x68 on x86_64)
 
@@ -55,7 +58,7 @@ own splice places them (see `src/ImageIOPlus/registry.c`).
 | 4  | AddSourceProps   | container-level properties (GIF, ICNS, MPO) |
 | 5  | `size_t (*)(CGImageReadSessionRef, ...)` | ImageCount (multi-image formats) |
 | 6  | `bool (*)(CFDictionaryRef, CFDictionaryRef)` | CompareOptions: may a cached image built with one options dictionary serve another |
-| 7  | `bool (*)(CGImagePlusRef, size_t index)` | Init: describe image `index` |
+| 7  | `bool (*)(CGImagePlusRef, size_t index, void *context)` | Init: describe image `index`. ImageIO passes a third context argument; RawCamera consumes it, although ImageIO Plus's own engines do not. |
 | 8  | InitThumb        | embedded thumbnail |
 | 9  | `CFIndex`        | destination: maximum images (-1 unlimited, 0 read-only) |
 | 10 | `uint32_t`       | destination capabilities: 0x1 RGB, 0x2 CMYK, 0x4 Gray, 0x8 Lab, 0x10 indexed, 0x100/0x200/0x400/0x800 1/2/4/8 bps, 0x5000 16 bps, 0xa000 32f, 0x10000 orientation, 0x20000 ICC, 0x1e000000 alpha (PNG: 0x69021f15) |

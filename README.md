@@ -85,6 +85,10 @@ ABIs are in [docs/abi/](docs/abi/).
   * libjxl runs within its own memory budget.
 * **Checked arithmetic** on all size computations. Errors fail cleanly; no exception or `longjmp`
   crosses into ImageIO.
+* **DNG gate.** Before ImageIO hands a DNG to Mavericks' RawCamera, ImageIO Plus bounds the TIFF
+  image-directory graph, dimensions, bit depths, and every tile/strip extent. Lossless-JPEG tiles
+  must agree with the TIFF sample count, and the component combination used by CVE-2025-43300 is
+  rejected before RawCamera's decoder runs. Other camera RAW formats are passed through unchanged.
 * **No fall-through to the old code.** A file the new library rejects is rejected; nothing
   retries it with Apple's original decoder.
 * **Fuzzing.** 2,400 mutated files covering every format (4,800 decodes) went through
@@ -95,7 +99,9 @@ ABIs are in [docs/abi/](docs/abi/).
 replacing codec libraries cannot change them:
 
 * **ImageIO's own parsers:** PICT, SGI, PSD, MPO, TGA, and the EXIF/IPTC/XMP metadata parsers.
-* **RawCamera:** its DNG path (CVE-2025-43300, exploited in the wild).
+* **RawCamera outside ImageIO:** direct Core Image callers such as `CIRAWFilter` do not pass through
+  the DNG gate. This preserves Aperture's RAW-editing path; files opened through ImageIO (Finder,
+  QuickLook, Preview, Mail and similar clients) are guarded.
 * **CoreGraphics:** the PDF parser and JBIG2.
 
 These are ranked in [docs/cve/jp2-exr-imageio.md](docs/cve/jp2-exr-imageio.md) §4.3–4.4.
@@ -152,6 +158,8 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
 * `iiop-decode` decodes files and prints pixel hashes, properties, thumbnails and crops.
 * `iiop-convert` and `iiop-diff` cover encoding and comparison.
 * `iiop-types` lists ImageIO's registered types.
+* `iiop-dng-guard` runs structural DNG/CVE regressions and validates DNG corpora without invoking
+  RawCamera. Its deterministic mutation mode exercises the bounded parser directly.
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

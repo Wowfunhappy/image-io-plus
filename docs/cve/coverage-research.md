@@ -10,9 +10,13 @@ Mavericks security update, 18 July 2016), ImageIO-1052.
 | # | Measure | Shorthand used below |
 |---|---|---|
 | M1 | Codec dylibs replaced: libjpeg-turbo 3.2.1, libpng 1.6.59, libtiff 4.7.2, giflib 6.1.3, OpenJPEG 2.5.4, OpenEXR 3.5.5, new Radiance reader | **M1 (codec)** |
-| M2 | Guard in front of RawCamera for DNG CVE-2025-43300 | **M2 (DNG)** |
+| M2 | Guard in front of RawCamera for DNG CVE-2025-43300 (**implemented**) | **M2 (DNG)** |
 | M3 | ICC profiles rebuilt before ColorSync parses them, for images opened through ImageIO | **M3 (ICC)** |
 | M4 | Replacement ImageIO read plug-ins for SGI, PSD and MPO | **M4 (SGI/PSD/MPO)** |
+
+**Implementation note (2026-11-26).** M2 is now present in `libImageIOPlus.dylib`. It wraps only
+RawCamera's DNG Init callback, leaving every other camera RAW record and direct Core Image/Aperture
+call unchanged. See `imageio-internal.md` §8.1 for the validation boundary and regression evidence.
 
 **Research date:** 2026-11-26. Read with `tiff-jpeg.md`, `png-gif-radiance.md`, `jp2-exr-imageio.md`,
 `imageio-internal.md` and `../imageio-1052-internals.md`; this file corrects them where noted.
