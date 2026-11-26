@@ -141,6 +141,11 @@ build_TIFF() {
     build_adapter libTIFF "src/Adapters/TIFF/TIFFAdapter.c" "$d/libtiff.a $d/libjpeg.a $d/libz.a"
 }
 
+build_JP2() {
+    build_adapter libJP2 "src/Adapters/JP2/JP2Adapter.c" "$DEPS/@ARCH@/lib/libopenjp2.a -framework CoreFoundation" \
+        -DOPJ_STATIC -I"$DEPS/x86_64/include/openjpeg-2.5"
+}
+
 build_OpenEXR() {
     local d="$DEPS/@ARCH@/lib"
     build_adapter libOpenEXR "src/Adapters/OpenEXR/OpenEXRAdapter.cc src/Adapters/OpenEXR/Gamma.c" \
@@ -174,7 +179,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
