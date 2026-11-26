@@ -3,7 +3,9 @@
  * For each file: the source type and image count, then per image its size, a few properties, the
  * time to render it, and an FNV-1a hash of its pixels drawn into an 8-bit sRGB RGBA bitmap.
  * Options: -p prints the full property dictionary of each image; -o DIR writes each rendered image
- * as PNG into DIR (through ImageIO's PNG destination).
+ * as PNG into DIR (through ImageIO's PNG destination); -t SIZE also writes a thumbnail of at most
+ * SIZE pixels (CGImageSourceCreateThumbnailAtIndex) and -c also writes the image's middle third
+ * (CGImageCreateWithImageInRect), both into DIR.
  */
 #include <ApplicationServices/ApplicationServices.h>
 #include <getopt.h>
@@ -54,12 +56,14 @@ static void writePNG(CGImageRef image, const char *dir, const char *file, size_t
 
 int main(int argc, char **argv)
 {
-    bool printProperties = false;
+    bool printProperties = false, crop = false;
     const char *outputDir = NULL;
-    int option;
-    while ((option = getopt(argc, argv, "po:")) != -1) {
+    int option, thumbnail = 0;
+    while ((option = getopt(argc, argv, "po:t:c")) != -1) {
         if (option == 'p') printProperties = true;
         else if (option == 'o') outputDir = optarg;
+        else if (option == 't') thumbnail = atoi(optarg);
+        else if (option == 'c') crop = true;
         else return 2;
     }
     int failures = 0;
@@ -110,6 +114,29 @@ int main(int argc, char **argv)
                 CFShow(properties);
             if (outputDir)
                 writePNG(image, outputDir, argv[i], index);
+            if (outputDir && crop) {
+                CGImageRef middle = CGImageCreateWithImageInRect(image, CGRectMake(w / 3, h / 3, w / 3 + 1, h / 3 + 1));
+                if (middle) {
+                    writePNG(middle, outputDir, argv[i], 1000 + index);
+                    CGImageRelease(middle);
+                }
+            }
+            if (outputDir && thumbnail) {
+                int size = thumbnail;
+                CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &size);
+                const void *keys[] = { kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceThumbnailMaxPixelSize };
+                const void *values[] = { kCFBooleanTrue, n };
+                CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(source, index, options);
+                if (thumb) {
+                    writePNG(thumb, outputDir, argv[i], 2000 + index);
+                    CGImageRelease(thumb);
+                } else {
+                    printf("    no thumbnail\n");
+                }
+                CFRelease(options);
+                CFRelease(n);
+            }
             CGContextRelease(context);
             CGColorSpaceRelease(srgb);
             free(pixels);

@@ -132,8 +132,12 @@ build_zlib() {
 }
 
 build_libjpeg-turbo() {
+    # The libjpeg 6b API; arithmetic coding stays off, as in the library it replaces.
     cmake_build "$SRC" -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_JPEG7=OFF -DWITH_JPEG8=OFF \
-        -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DWITH_SIMD=ON -DREQUIRE_SIMD=ON
+        -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DWITH_SIMD=ON -DREQUIRE_SIMD=ON \
+        -DWITH_ARITH_DEC=OFF -DWITH_ARITH_ENC=OFF
+    # libJPEG.dylib's adapter reaches into the colour deconverter (switch_color_deconverter).
+    cp "$SRC/src/jpegint.h" "$WORK/build/$(basename "$SRC")-$ARCH/jversion.h" "$PREFIX/include/"
 }
 
 build_libpng() {

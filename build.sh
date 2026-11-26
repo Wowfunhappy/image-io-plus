@@ -124,6 +124,18 @@ build_GIF() {
     build_adapter libGIF "src/Adapters/GIF/GIFAdapter.c" "$DEPS/@ARCH@/lib/libgif.a"
 }
 
+# alias_flags FILE: ld -alias/-u flags for "target alias" lines (comments start with #).
+alias_flags() {
+    grep -v '^#' "$1" | while read -r target alias; do
+        printf -- '-Wl,-alias,%s,%s -Wl,-u,%s ' "$target" "$alias" "$target"
+    done
+}
+
+build_JPEG() {
+    build_adapter libJPEG "src/Adapters/JPEG/JPEGAdapter.c" \
+        "$DEPS/@ARCH@/lib/libjpeg.a $(alias_flags "$ROOT/src/Adapters/JPEG/aliases.txt")"
+}
+
 build_PNG() {
     build_adapter libPng "src/Adapters/PNG/PNGAdapter.c" "$DEPS/@ARCH@/lib/libpng16.a $DEPS/@ARCH@/lib/libz.a"
 }
@@ -150,7 +162,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF GIF PNG Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG GIF PNG Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
