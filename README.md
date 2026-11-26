@@ -1,0 +1,175 @@
+# ImageIO Plus
+
+ImageIO Plus does two things for OS X Mavericks (10.9.2 to 10.9.5):
+
+* **It adds modern image formats to ImageIO**, the system framework behind Preview, Safari,
+  QuickLook, Finder, `sips` and most applications.
+* **It replaces ImageIO's old codec libraries**, which stopped receiving security fixes in 2016,
+  with current, maintained versions.
+
+Everything is universal (i386 and x86_64).
+
+Installing it means placing files in `/System`. [docs/INSTALL.md](docs/INSTALL.md) lists the
+payload, the pre- and post-install steps, and how to uninstall.
+
+## New formats
+
+Each format is readable and writable by every application that uses ImageIO:
+
+| Format | Reads | Writes |
+|---|---|---|
+| WebP (`org.webmproject.webp`) | lossy, lossless, alpha, animation, ICC, EXIF | lossy or lossless (at quality 1.0), alpha, ICC, orientation |
+| AVIF (`public.avif`) | 8/10/12-bit, alpha, grids, image sequences, HDR, crop/rotate/mirror | lossy or lossless (at quality 1.0), alpha, 16-bit sources, orientation |
+| JPEG XL (`public.jpeg-xl`) | lossy, lossless, alpha, animation, HDR, ICC, EXIF | lossy or lossless (at quality 1.0), alpha, 16-bit sources |
+| HEIF / HEIC (`public.heif`, `public.heic`) | HEVC stills, multiple images, image sequences, alpha, ICC, EXIF | HEVC, alpha, ICC, orientation |
+
+* Animations report frame timing in the `{GIF}` dictionary as well as in their own (`{WebP}`,
+  `{AVIS}`, `{JXL}`, `{HEICS}`), so applications that animate GIFs (Safari, for one) animate these
+  too.
+* Images are delivered already oriented, cropped and mirrored as their files specify.
+* HDR (PQ or HLG) content is mapped to SDR (diffuse white at 203 nits), since Mavericks has no HDR
+  output.
+* Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
+  images. A Spotlight importer supplies their dimensions, camera details and location.
+
+## Replaced libraries
+
+| Apple's library | Was | Now |
+|---|---|---|
+| libJPEG | IJG libjpeg 6b (Apple-modified) | libjpeg-turbo 3.2.1 |
+| libPng | libpng 1.5.12 | libpng 1.6.59 |
+| libTIFF | libtiff 4.0.4 beta (January 2015) | libtiff 4.7.2 |
+| libGIF | giflib 5.0 (Apple-modified) | giflib 6.1.3 |
+| libJP2 | Kakadu 5.2.1 (closed source, 2006) | OpenJPEG 2.5.4 |
+| libOpenEXR | OpenEXR 1.7.0 | OpenEXR 3.5.5 |
+| libRadiance | Apple's Radiance reader | a new bounds-checked reader |
+
+Each replacement is a drop-in for the original:
+
+* the same file name, install name and exported symbols on both architectures, including symbols
+  ImageIO itself never uses;
+* the same calling conventions and data structures;
+* the same behaviour, where that matters, including Apple's quirks.
+
+Output was compared with the original libraries on standard test suites (PngSuite, libtiff's
+pictures, the OpenEXR and OpenJPEG test images, JPEG orientation sets, GIF and HDR samples):
+
+* **PNG, GIF, Radiance, OpenEXR:** decoding is pixel-identical.
+* **TIFF:** decoding is identical, and encoding is byte-identical.
+* **JPEG:** decoding is within ±3 levels (Apple used an SSE IDCT approximation), and encoding
+  matches in size and fidelity.
+* **JPEG 2000:** decoding is within ±2 levels on real-world files. Encoding stays within a few
+  percent of Apple's sizes, with equal or better fidelity.
+
+The research behind replacing each library is in [docs/cve/](docs/cve/), and the reconstructed
+ABIs are in [docs/abi/](docs/abi/).
+
+## Security
+
+* **Current, maintained libraries.** The originals carry dozens of public, unfixed
+  vulnerabilities, including heap overflows reachable from a crafted file. See
+  [docs/cve/](docs/cve/).
+* **Hardened builds.** The build uses:
+  * `-fstack-protector-strong` and `_FORTIFY_SOURCE=2`;
+  * zero-initialised automatic variables;
+  * hidden visibility with explicit export lists;
+  * hardened libc++.
+  
+  Every library is linked statically and is pinned by version and SHA-256.
+* **Limits.**
+  * Dimensions are capped at 1,000,000 pixels per side.
+  * Decoded images are capped at 2 GB (512 MB in 32-bit processes).
+  * Input is capped at 1 GB (256 MB), and frames at 100,000.
+  * libtiff runs with per-allocation and cumulative memory caps.
+  * libjpeg runs with a memory budget and a 1,000-scan limit.
+  * libjxl runs within its own memory budget.
+* **Checked arithmetic** on all size computations. Errors fail cleanly; no exception or `longjmp`
+  crosses into ImageIO.
+* **No fall-through to the old code.** A file the new library rejects is rejected; nothing
+  retries it with Apple's original decoder.
+* **Fuzzing.** 2,400 mutated files covering every format (4,800 decodes) went through
+  ImageIO with thumbnails and crops on both architectures, with no crash and no hang. 3,000 more
+  mutated JPEG 2000 files were run directly against libJP2. See "Testing" below.
+
+**What this does not fix.** Some image parsers live inside the ImageIO binary itself, and
+replacing codec libraries cannot change them:
+
+* **ImageIO's own parsers:** PICT, SGI, PSD, MPO, TGA, and the EXIF/IPTC/XMP metadata parsers.
+* **RawCamera:** its DNG path (CVE-2025-43300, exploited in the wild).
+* **CoreGraphics:** the PDF parser and JBIG2.
+
+These are ranked in [docs/cve/jp2-exr-imageio.md](docs/cve/jp2-exr-imageio.md) §4.3–4.4.
+
+## Known differences from Apple's libraries
+
+* **TIFF:** Apple's private PixarFilm compression (32908) is not supported.
+* **PNG:** libpng 1.6 rejects some damaged files that 1.5 displayed, such as an IDAT chunk with a
+  bad CRC, and applies its tighter chunk and size limits.
+* **JPEG 2000:**
+  * Enumerated YCbCr, PhotoYCC, YPbPr, esYCC, CIELab and ROMM colour spaces are converted with the
+    standard formulas, not Kakadu's. No common encoder writes these spaces.
+  * A truncated codestream shows what it contains instead of failing.
+  * Written files record resolution correctly; Apple's wrote dots per inch as pixels per metre.
+* **JPEG:** pixels differ by a few levels from Apple's, because Apple's IDCT was an approximation.
+
+## Compatibility testing
+
+* **Applications.** Exercised in Safari 7 (local files and HTTP, including animation), Preview
+  (open, and save in the new formats), QuickLook, Spotlight, `sips`, and Objective-C applications.
+* **Garbage collection.** `tests/tools/iiop-gc.m` runs every format through NSImage and ImageIO,
+  with the collector running continuously. Its results are identical to a manual
+  reference-counting run on both architectures. None of the libraries contains Objective-C.
+* **Threads.** Decoders keep no threads per open image (`tests/tools/iiop-threads.c`).
+* **Robustness.** ImageIO keeps working if libImageIOPlus is missing (it is loaded weakly), and
+  libImageIOPlus leaves alone any ImageIO whose plug-in records are not laid out as expected.
+  Six Mavericks ImageIO builds (10.9.2 to 10.9.5 13F1911) were tested on both architectures.
+
+## Building
+
+Requirements:
+
+* OS X 10.9 with Xcode 6.0.1, for its 10.9 SDK and its `ld64`, which can still link i386.
+* A checkout path without spaces. Use a symlink if necessary.
+
+```sh
+toolchain/bootstrap.sh     # clang 22 (vendored), libc++, CMake, Ninja, NASM, Python, Meson
+deps/build_deps.sh         # the third-party libraries, static, both architectures
+./build.sh                 # everything into build/stage/, plus build/licenses/ and build/SHA256SUMS
+```
+
+`./build.sh NAME…` rebuilds single components: `ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG
+Radiance OpenEXR JP2 Types Importer Licenses`. Every build checks each replacement's exports
+against the original's.
+
+Changes to third-party sources are patch files under `deps/patches/` and
+`toolchain/patches/`, each beginning with a header that explains it. `scripts/check-patches.sh`
+enforces the headers.
+
+## Testing
+
+The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment describes it:
+
+* `iiop-decode` decodes files and prints pixel hashes, properties, thumbnails and crops.
+* `iiop-convert` and `iiop-diff` cover encoding and comparison.
+* `iiop-types` lists ImageIO's registered types.
+* `iiop-gc` and `iiop-threads` are described above.
+
+Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`
+runs any program on the staged libraries instead of the installed ones.
+
+To fuzz, run `tests/fuzz/run.sh OUTDIR COUNT SEED-FILES…`. It decodes mutated copies of the seeds
+on both architectures and keeps any that crash or hang.
+
+## Licensing
+
+ImageIO Plus's own code is in `src/` and `tests/`. The bundled libraries keep their licenses;
+`./build.sh Licenses` collects their notices into `build/licenses/`.
+
+* **Permissive licenses (BSD, MIT, zlib, Apache-2.0 and similar):** zlib, libjpeg-turbo, libpng,
+  giflib, libtiff, OpenJPEG, libwebp, dav1d, libaom, libavif, highway, brotli, Little CMS, libjxl,
+  kvazaar, Imath, libdeflate and OpenEXR. libaom and libwebp also carry patent grants.
+* **LGPL-3.0:** libheif and libde265, both statically linked into `libHEIF.dylib`.
+  * The LGPL lets a user replace the LGPL parts. This repository provides the complete source
+    and build scripts to relink `libHEIF.dylib` against modified versions.
+  * If you distribute binaries, include the LGPL notices and point recipients to the corresponding
+    source.
