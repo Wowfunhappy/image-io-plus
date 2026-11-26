@@ -1,0 +1,172 @@
+Apple ImageIO extensions to png_struct, as libPng.dylib (libpng 1.5.12 + Apple) has them
+(docs/abi/libPng.md): an apple_flags word with raw-deflate IDAT for "CgBI" PNGs (read and
+write), iCCP-as-unknown and ignore-surplus-IDAT-data bits, and accessors for it, the zstream
+and the private flags word.
+
+--- a/pngstruct.h
++++ b/pngstruct.h
+@@ -156,6 +156,7 @@
+ 
+    png_uint_32 mode;          /* tells us where we are in the PNG file */
+    png_uint_32 flags;         /* flags indicating various things to libpng */
++   png_uint_32 apple_flags;   /* Apple ImageIO flags, see PNG_APPLE_FLAG_* in pngpriv.h */
+    png_uint_32 transformations; /* which transformations to perform */
+ 
+    png_uint_32 zowner;        /* ID (chunk type) of zstream owner, 0 if none */
+--- a/pngpriv.h
++++ b/pngpriv.h
+@@ -994,6 +994,16 @@
+    PNG_CHUNK(tRNS, 26)\
+    PNG_CHUNK(zTXt, 27)
+ 
++/* Apple ImageIO's png_struct flags (png_get_appleflags/png_set_appleflags):
++ * RAW_DEFLATE        compressed data is raw deflate, without the zlib header and Adler-32
++ *                    (Apple "CgBI" PNGs); decided when the zstream is first claimed
++ * SKIP_ICCP          an iCCP chunk before IDAT is handled as an unknown chunk
++ * IGNORE_EXTRA_DATA  surplus IDAT data after the image is ignored silently
++ */
++#define PNG_APPLE_FLAG_RAW_DEFLATE        0x1U
++#define PNG_APPLE_FLAG_SKIP_ICCP          0x4U
++#define PNG_APPLE_FLAG_IGNORE_EXTRA_DATA  0x8U
++
+ /* Gamma values (new at libpng-1.5.4): */
+ #define PNG_GAMMA_MAC_OLD 151724  /* Assume '1.8' is really 2.2/1.45! */
+ #define PNG_GAMMA_MAC_INVERSE 65909
+--- a/pngrutil.c
++++ b/pngrutil.c
+@@ -475,6 +475,11 @@
+       }
+ # endif
+ 
++      if ((png_ptr->apple_flags & PNG_APPLE_FLAG_RAW_DEFLATE) != 0)
++      {
++         window_bits = -15;
++         png_ptr->zstream_start = 0; /* no zlib header to check */
++      }
+ #endif /* ZLIB_VERNUM >= 0x1240 */
+ 
+       png_inflate_detach_buffers(png_ptr);
+@@ -3130,7 +3135,10 @@
+     * however the chunks_seen fields in png_struct are still set.
+     */
+    if (chunk_index == PNG_INDEX_unknown ||
+-       read_chunks[chunk_index].handler == NULL)
++       read_chunks[chunk_index].handler == NULL ||
++       (chunk_index == PNG_INDEX_iCCP &&
++        (png_ptr->apple_flags & PNG_APPLE_FLAG_SKIP_ICCP) != 0 &&
++        (png_ptr->mode & PNG_HAVE_IDAT) == 0))
+    {
+       handled = png_handle_unknown(
+             png_ptr, info_ptr, length, PNG_HANDLE_CHUNK_AS_DEFAULT);
+@@ -4281,7 +4289,8 @@
+          png_ptr->mode |= PNG_AFTER_IDAT;
+          png_ptr->flags |= PNG_FLAG_ZSTREAM_ENDED;
+ 
+-         if (png_ptr->zstream.avail_in > 0 || png_ptr->idat_size > 0)
++         if ((png_ptr->zstream.avail_in > 0 || png_ptr->idat_size > 0) &&
++             (png_ptr->apple_flags & PNG_APPLE_FLAG_IGNORE_EXTRA_DATA) == 0)
+             png_chunk_benign_error(png_ptr, "Extra compressed data");
+          break;
+       }
+@@ -4309,8 +4318,8 @@
+       if (output != NULL)
+          png_error(png_ptr, "Not enough image data");
+ 
+-      else /* the deflate stream contained extra data */
+-         png_chunk_benign_error(png_ptr, "Too much image data");
++      else if ((png_ptr->apple_flags & PNG_APPLE_FLAG_IGNORE_EXTRA_DATA) == 0)
++         png_chunk_benign_error(png_ptr, "Too much image data"); /* extra data */
+    }
+ }
+ 
+--- a/pngwutil.c
++++ b/pngwutil.c
+@@ -385,7 +385,9 @@
+        * next windowBits size we need to fix up the value later.  (Because even
+        * though deflate needs the extra window, inflate does not!)
+        */
+-      if (data_size <= 16384)
++      if (data_size <= 16384 &&
++          !(owner == png_IDAT &&
++            (png_ptr->apple_flags & PNG_APPLE_FLAG_RAW_DEFLATE) != 0))
+       {
+          /* IMPLEMENTATION NOTE: this 'half_window_size' stuff is only here to
+           * work round a Microsoft Visual C misbehavior which, contrary to C-90,
+@@ -401,6 +403,17 @@
+          }
+       }
+ 
++      /* Apple CgBI output: raw deflate IDAT at the full window. */
++      if (owner == png_IDAT &&
++          (png_ptr->apple_flags & PNG_APPLE_FLAG_RAW_DEFLATE) != 0)
++      {
++         if (windowBits != 15)
++            png_error(png_ptr,
++                "IMAGEIO_ZSTREAM optimizations require 15-bit window.");
++
++         windowBits = -15;
++      }
++
+       /* Check against the previous initialized values, if any. */
+       if ((png_ptr->flags & PNG_FLAG_ZSTREAM_INITIALIZED) != 0 &&
+          (png_ptr->zlib_set_level != level ||
+@@ -999,7 +1012,8 @@
+           */
+ #ifdef PNG_WRITE_OPTIMIZE_CMF_SUPPORTED
+             if ((png_ptr->mode & PNG_HAVE_IDAT) == 0 &&
+-                png_ptr->compression_type == PNG_COMPRESSION_TYPE_BASE)
++                png_ptr->compression_type == PNG_COMPRESSION_TYPE_BASE &&
++                (png_ptr->apple_flags & PNG_APPLE_FLAG_RAW_DEFLATE) == 0)
+                optimize_cmf(data, png_image_size(png_ptr));
+ #endif
+ 
+@@ -1046,7 +1060,8 @@
+ 
+ #ifdef PNG_WRITE_OPTIMIZE_CMF_SUPPORTED
+          if ((png_ptr->mode & PNG_HAVE_IDAT) == 0 &&
+-             png_ptr->compression_type == PNG_COMPRESSION_TYPE_BASE)
++             png_ptr->compression_type == PNG_COMPRESSION_TYPE_BASE &&
++             (png_ptr->apple_flags & PNG_APPLE_FLAG_RAW_DEFLATE) == 0)
+             optimize_cmf(data, png_image_size(png_ptr));
+ #endif
+ 
+--- a/pngget.c
++++ b/pngget.c
+@@ -1366,4 +1366,37 @@
+ #  endif
+ #endif
+ 
++/* Apple ImageIO's png_struct accessors (libPng.dylib's __cg_png_get_appleflags,
++ * __cg_png_set_appleflags, __cg_png_get_zstream, __cg_png_get_flags and __cg_png_set_flags).
++ */
++png_uint_32 PNGAPI
++png_get_appleflags(png_const_structrp png_ptr)
++{
++   return png_ptr->apple_flags;
++}
++
++void PNGAPI
++png_set_appleflags(png_structrp png_ptr, png_uint_32 apple_flags)
++{
++   png_ptr->apple_flags = apple_flags;
++}
++
++z_streamp PNGAPI
++png_get_zstream(png_structrp png_ptr)
++{
++   return &png_ptr->zstream;
++}
++
++png_uint_32 PNGAPI
++png_get_private_flags(png_const_structrp png_ptr)
++{
++   return png_ptr->flags;
++}
++
++void PNGAPI
++png_set_private_flags(png_structrp png_ptr, png_uint_32 flags)
++{
++   png_ptr->flags = flags;
++}
++
+ #endif /* READ || WRITE */

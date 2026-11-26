@@ -113,6 +113,10 @@ build_GIF() {
     build_adapter libGIF "src/Adapters/GIF/GIFAdapter.c" "$DEPS/@ARCH@/lib/libgif.a"
 }
 
+build_PNG() {
+    build_adapter libPng "src/Adapters/PNG/PNGAdapter.c" "$DEPS/@ARCH@/lib/libpng16.a $DEPS/@ARCH@/lib/libz.a"
+}
+
 build_Radiance() {
     build_adapter libRadiance "src/Adapters/Radiance/RadianceAdapter.c" "" -ffp-contract=off
 }
@@ -135,7 +139,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF GIF Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF GIF PNG Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
