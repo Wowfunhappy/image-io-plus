@@ -136,6 +136,11 @@ build_JPEG() {
         "$DEPS/@ARCH@/lib/libjpeg.a $(alias_flags "$ROOT/src/Adapters/JPEG/aliases.txt")"
 }
 
+build_TIFF() {
+    local d="$DEPS/@ARCH@/lib"
+    build_adapter libTIFF "src/Adapters/TIFF/TIFFAdapter.c" "$d/libtiff.a $d/libjpeg.a $d/libz.a"
+}
+
 build_PNG() {
     build_adapter libPng "src/Adapters/PNG/PNGAdapter.c" "$DEPS/@ARCH@/lib/libpng16.a $DEPS/@ARCH@/lib/libz.a"
 }
@@ -162,7 +167,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG GIF PNG Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
