@@ -161,6 +161,16 @@ build_Radiance() {
     build_adapter libRadiance "src/Adapters/Radiance/RadianceAdapter.c" "" -ffp-contract=off
 }
 
+# System-wide type declarations, beside Apple's RawCameraTypes.bundle.
+build_Types() {
+    local bundle="$STAGE/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle"
+    rm -rf "$bundle"
+    mkdir -p "$bundle"
+    plutil -lint "$ROOT/src/ImageIOPlusTypes.bundle/Info.plist" > /dev/null
+    cp "$ROOT/src/ImageIOPlusTypes.bundle/Info.plist" "$bundle/Info.plist"
+    echo "    STAGED ImageIOPlusTypes.bundle"
+}
+
 # ---- gates ------------------------------------------------------------------------------------------
 
 # Every adapter exports exactly the original dylib's symbols, on both architectures.
@@ -179,7 +189,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
