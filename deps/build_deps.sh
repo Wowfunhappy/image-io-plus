@@ -52,7 +52,10 @@ arch_env() {
     # The 10.9 SDK's <assert.h> predates C11's static_assert macro.
     TARGET_CFLAGS="$base -Dstatic_assert=_Static_assert"
     TARGET_CXXFLAGS="$base -fvisibility-inlines-hidden -faligned-allocation -nostdinc++ -isystem $LIBCXX/include/c++/v1"
-    TARGET_LDFLAGS="-arch $ARCH -mmacosx-version-min=10.9 -mlinker-version=241.8 -Wl,-U,__availability_version_check -nostdlib++ $LIBCXX/lib/libc++.a"
+    # C libraries built by libtool must not see the static libc++ here: libtool folds archives named
+    # in LDFLAGS into the static library it creates.
+    TARGET_C_LDFLAGS="-arch $ARCH -mmacosx-version-min=10.9 -mlinker-version=241.8 -Wl,-U,__availability_version_check"
+    TARGET_LDFLAGS="$TARGET_C_LDFLAGS -nostdlib++ $LIBCXX/lib/libc++.a"
     case "$ARCH" in i386) CPU=i386 ;; x86_64) CPU=x86_64 ;; esac
 }
 
@@ -84,7 +87,7 @@ configure_build() {
     local src="$1"; shift
     ( cd "$src"
       CC="$CLANG/clang" CXX="$CLANG/clang++" AR="$CLANG/llvm-ar" RANLIB="$CLANG/llvm-ranlib" \
-      CFLAGS="$TARGET_CFLAGS" CXXFLAGS="$TARGET_CXXFLAGS" LDFLAGS="$TARGET_LDFLAGS" \
+      CFLAGS="$TARGET_CFLAGS" CXXFLAGS="$TARGET_CXXFLAGS" LDFLAGS="$TARGET_C_LDFLAGS" \
       CPPFLAGS="-I$PREFIX/include" \
           ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" "$@"
       make -j"$NCPU"
@@ -205,7 +208,7 @@ build_lcms2() {
     # The library and its headers; lcms2's command-line utilities are not needed.
     ( cd "$SRC"
       CC="$CLANG/clang" AR="$CLANG/llvm-ar" RANLIB="$CLANG/llvm-ranlib" \
-      CFLAGS="$TARGET_CFLAGS" LDFLAGS="$TARGET_LDFLAGS" \
+      CFLAGS="$TARGET_CFLAGS" LDFLAGS="$TARGET_C_LDFLAGS" \
           ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-shared --enable-static \
               --without-jpeg --without-tiff --without-zlib
       make -C src -j"$NCPU"

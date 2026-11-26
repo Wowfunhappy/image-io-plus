@@ -207,7 +207,7 @@ static bool avifInit(IIOPluginRef plugin, size_t index)
     CFMutableDictionaryRef properties = gIIOPlusHost->pluginGetProperties(plugin);
     IIOPlusSetBasicProperties(properties, s->outWidth, s->outHeight, s->depth, s->alpha, false, 0, s->colorSpace);
     if (s->exif)
-        IIOPlusAddExifProperties(properties, CFDataGetBytePtr(s->exif), (size_t)CFDataGetLength(s->exif));
+        IIOPlusAddExifProperties(properties, CFDataGetBytePtr(s->exif), (size_t)CFDataGetLength(s->exif), false);
     if (s->count > 1) {
         avifImageTiming timing;
         pthread_mutex_lock(&source->lock);

@@ -214,7 +214,7 @@ static bool webpInit(IIOPluginRef plugin, size_t index)
     CFMutableDictionaryRef properties = gIIOPlusHost->pluginGetProperties(plugin);
     IIOPlusSetBasicProperties(properties, s->width, s->height, 8, alpha, false, s->orientation, s->colorSpace);
     if (s->exif.size)
-        IIOPlusAddExifProperties(properties, s->exif.bytes, s->exif.size);
+        IIOPlusAddExifProperties(properties, s->exif.bytes, s->exif.size, true);
     if (s->frames > 1 && properties)
         addFrameTiming(properties, s, index);
 

@@ -203,7 +203,7 @@ static void addExif(CFMutableDictionaryRef properties, const heif_image_handle *
         /* The Exif item starts with a 4-byte offset to the TIFF header. */
         uint32_t offset = (uint32_t)exif[0] << 24 | (uint32_t)exif[1] << 16 | (uint32_t)exif[2] << 8 | exif[3];
         if (offset < size - 4)
-            IIOPlusAddExifProperties(properties, exif + 4 + offset, size - 4 - offset);
+            IIOPlusAddExifProperties(properties, exif + 4 + offset, size - 4 - offset, false);
     }
     free(exif);
 }

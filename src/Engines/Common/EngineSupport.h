@@ -86,8 +86,10 @@ void IIOPlusSetBasicProperties(CFMutableDictionaryRef properties, size_t width, 
                                size_t depth, bool hasAlpha, bool gray, int orientation,
                                CGColorSpaceRef colorSpace);
 /* Adds {Exif}, {TIFF} and {GPS} dictionaries parsed from a TIFF-structured EXIF blob (with or
- * without the "Exif\0\0" prefix). */
-void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length);
+ * without the "Exif\0\0" prefix). Formats whose pixels are already display-oriented pass
+ * includeOrientation false: ImageIO derives the image's orientation from {TIFF}Orientation. */
+void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length,
+                              bool includeOrientation);
 /* The orientation tag (1-8) of an EXIF blob, or 0. */
 int IIOPlusExifOrientation(const uint8_t *exif, size_t length);
 

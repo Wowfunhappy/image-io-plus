@@ -241,7 +241,8 @@ static void addDictionary(CFMutableDictionaryRef properties, CFStringRef key, CF
     CFRelease(dictionary);
 }
 
-void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length)
+void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length,
+                              bool includeOrientation)
 {
     Reader r;
     uint32_t ifd0, exifIFD = 0, gpsIFD = 0;
@@ -264,6 +265,8 @@ void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *
         readIFD(&r, exifIFD, kExifTags, sizeof kExifTags / sizeof kExifTags[0], exifDictionary, NULL, NULL, false);
     if (gpsIFD && gpsIFD != ifd0 && gpsIFD != exifIFD)
         readIFD(&r, gpsIFD, kGPSTags, sizeof kGPSTags / sizeof kGPSTags[0], gps, NULL, NULL, true);
+    if (!includeOrientation)
+        CFDictionaryRemoveValue(tiff, kCGImagePropertyTIFFOrientation);
     addDictionary(properties, kCGImagePropertyTIFFDictionary, tiff);
     addDictionary(properties, kCGImagePropertyExifDictionary, exifDictionary);
     addDictionary(properties, kCGImagePropertyGPSDictionary, gps);

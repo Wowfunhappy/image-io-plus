@@ -373,7 +373,7 @@ static bool jxlInit(IIOPluginRef plugin, size_t index)
         size_t length = (size_t)CFDataGetLength(s->exif);
         uint32_t offset = (uint32_t)exif[0] << 24 | (uint32_t)exif[1] << 16 | (uint32_t)exif[2] << 8 | exif[3];
         if (offset < length - 4)
-            IIOPlusAddExifProperties(properties, exif + 4 + offset, length - 4 - offset);
+            IIOPlusAddExifProperties(properties, exif + 4 + offset, length - 4 - offset, false);
     }
     if (s->frames > 1)
         IIOPlusAddFrameTiming(properties, kJXLDictionary, s->durations[index], s->info.animation.num_loops,
