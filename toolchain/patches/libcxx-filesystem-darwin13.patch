@@ -1,0 +1,16 @@
+openat, fdopendir and unlinkat exist on macOS from 10.10; for older deployment targets
+remove_all uses the directory-iterator implementation libc++ already has for Windows and z/OS.
+
+--- a/libcxx/src/filesystem/operations.cpp
++++ b/libcxx/src/filesystem/operations.cpp
+@@ -818,7 +818,9 @@
+ //
+ // The second implementation is used on platforms where `openat()` & friends are available,
+ // and it threads file descriptors through recursive calls to avoid such race conditions.
+-#if defined(_LIBCPP_WIN32API) || defined(__MVS__)
++// openat, fdopendir and unlinkat are available on macOS from 10.10.
++#if defined(_LIBCPP_WIN32API) || defined(__MVS__) ||                                                                   \
++    (defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 101000)
+ #  define REMOVE_ALL_USE_DIRECTORY_ITERATOR
+ #endif
+ 

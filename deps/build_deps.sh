@@ -48,8 +48,10 @@ arch_env() {
     PREFIX="$OUT/$ARCH"
     mkdir -p "$PREFIX/lib" "$PREFIX/include" "$WORK/build"
     local harden="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -ftrivial-auto-var-init=zero"
-    TARGET_CFLAGS="-arch $ARCH -mmacosx-version-min=10.9 -O2 -fPIC -fvisibility=hidden -fno-common $harden"
-    TARGET_CXXFLAGS="$TARGET_CFLAGS -fvisibility-inlines-hidden -faligned-allocation -nostdinc++ -isystem $LIBCXX/include/c++/v1"
+    local base="-arch $ARCH -mmacosx-version-min=10.9 -O2 -fPIC -fvisibility=hidden -fno-common $harden"
+    # The 10.9 SDK's <assert.h> predates C11's static_assert macro.
+    TARGET_CFLAGS="$base -Dstatic_assert=_Static_assert"
+    TARGET_CXXFLAGS="$base -fvisibility-inlines-hidden -faligned-allocation -nostdinc++ -isystem $LIBCXX/include/c++/v1"
     TARGET_LDFLAGS="-arch $ARCH -mmacosx-version-min=10.9 -mlinker-version=241.8 -Wl,-U,__availability_version_check -nostdlib++ $LIBCXX/lib/libc++.a"
     case "$ARCH" in i386) CPU=i386 ;; x86_64) CPU=x86_64 ;; esac
 }

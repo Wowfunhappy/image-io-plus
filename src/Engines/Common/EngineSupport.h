@@ -5,6 +5,8 @@
 
 #include "../../ImageIOPlus/IIOPlusInternal.h"
 
+#include <pthread.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +23,9 @@ static inline bool IIOPlusAdd(size_t a, size_t b, size_t *result) { return !__bu
 
 /* Validates geometry against the global limits and computes the 16-byte aligned row size and the
  * buffer size for an image of `bytesPerPixel`. */
+/* Active processors, between 1 and 8: the thread budget of one decode or encode. */
+unsigned IIOPlusProcessorCount(void);
+
 bool IIOPlusCheckGeometry(size_t width, size_t height, size_t bytesPerPixel, size_t *bytesPerRow, size_t *bytes);
 
 /* ---- per-source state ------------------------------------------------------------------------ */
@@ -68,6 +73,10 @@ typedef struct IIOPlusImageDescription {
 /* Creates a CGImage whose pixels are decoded on first access. On failure the context is released. */
 CGImageRef IIOPlusCreateLazyImage(const IIOPlusImageDescription *description);
 
+/* Hands `image` to ImageIO as plug-in image `plugin`: records its geometry (which ImageIO requires
+ * before it returns any image) and the image itself. */
+bool IIOPlusPluginSetImage(IIOPluginRef plugin, CGImageRef image);
+
 /* ---- properties ------------------------------------------------------------------------------ */
 
 void IIOPlusSetNumber(CFMutableDictionaryRef dictionary, CFStringRef key, double value);
@@ -81,6 +90,30 @@ void IIOPlusSetBasicProperties(CFMutableDictionaryRef properties, size_t width, 
 void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length);
 /* The orientation tag (1-8) of an EXIF blob, or 0. */
 int IIOPlusExifOrientation(const uint8_t *exif, size_t length);
+
+/* Per-frame timing of an animation, as a {GIF} dictionary (the key 10.9-era clients such as WebKit
+ * and Preview read frame delays from) and, when `formatDictionary` is given, the same keys under it. */
+void IIOPlusAddFrameTiming(CFMutableDictionaryRef properties, CFStringRef formatDictionary, double delay,
+                           long long loopCount, size_t canvasWidth, size_t canvasHeight);
+/* Loop count on the container: {GIF}LoopCount, and under `formatDictionary` when given. */
+void IIOPlusAddSourceLoopCount(IIOImageSourceRef source, CFStringRef formatDictionary, long long loopCount);
+
+/* ---- geometry transforms --------------------------------------------------------------------- */
+
+/* HEIF/AVIF transformative properties, applied in their normative order: crop to the clean
+ * aperture, rotate `quarterTurnsCCW` x 90 degrees anticlockwise, then mirror (`mirrorAxis` -1 none,
+ * 0 about a vertical axis (left-right), 1 about a horizontal axis (top-bottom)). */
+typedef struct IIOPlusTransform {
+    size_t cropX, cropY, cropWidth, cropHeight;
+    int quarterTurnsCCW;
+    int mirrorAxis;
+} IIOPlusTransform;
+
+void IIOPlusTransformedSize(const IIOPlusTransform *t, size_t *width, size_t *height);
+bool IIOPlusTransformIsIdentity(const IIOPlusTransform *t, size_t sourceWidth, size_t sourceHeight);
+/* Copies `src` (sourceWidth x sourceHeight pixels of `bytesPerPixel`) into `dst` through `t`. */
+void IIOPlusApplyTransform(const IIOPlusTransform *t, const uint8_t *src, size_t srcBytesPerRow,
+                           uint8_t *dst, size_t dstBytesPerRow, size_t bytesPerPixel);
 
 /* ---- colour ---------------------------------------------------------------------------------- */
 

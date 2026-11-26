@@ -235,6 +235,7 @@ bool IIOPlusHostAttach(IIOPlusImageIO *imageio, IIOPlusHost *host)
         { "_CGImageReadSessionGetReadRef", (void **)&host->readSessionGetReadRef },
         { "_CGImageReadGetInfo", (void **)&host->readGetInfo },
         { "_CGImageReadSetInfo", (void **)&host->readSetInfo },
+        { "_CGImagePlusSetGeometry", (void **)&host->pluginSetGeometry },
         { "_CGImageSourceAddProperty", (void **)&host->sourceAddProperty },
         { "_CGImagePixelDataProviderGetSourceImage", (void **)&host->pixelDataProviderGetSourceImage },
         { "_CGImageWriteSessionPutBytes", (void **)&host->writeSessionPutBytes },

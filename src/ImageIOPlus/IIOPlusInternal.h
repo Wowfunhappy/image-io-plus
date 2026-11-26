@@ -41,6 +41,16 @@ typedef struct IIOPixelDataProvider *IIOPixelDataProviderRef;
 typedef struct IIOImageSource *IIOImageSourceRef;       /* CGImageSourceRef, as plug-ins see it */
 typedef int32_t IIOSourceStatus;                        /* CGImageSourceStatus */
 
+/* The image description ImageIO keeps for each image (passed by value). */
+typedef struct IIOGeometry {
+    size_t width, height;
+    size_t bitsPerComponent, bitsPerPixel, bytesPerRow;
+    uint32_t colorModel;           /* 'RGB ', 'GRAY' */
+    CGColorSpaceRef colorSpace;
+    uint32_t alphaInfo;            /* CGImageAlphaInfo */
+    uint8_t isFloat, isLittleEndian, reserved0, reserved1;
+} IIOGeometry;
+
 /* The services an engine may use. Exported ImageIO functions are reached through the same table so
  * engines need not link ImageIO's private entry points by name. */
 typedef struct IIOPlusHost {
@@ -59,6 +69,7 @@ typedef struct IIOPlusHost {
     void *(*readSessionGetReadRef)(IIOReadSessionRef);
     void *(*readGetInfo)(void *readRef);
     void (*readSetInfo)(void *readRef, void *info, void (*release)(void *info));
+    void (*pluginSetGeometry)(IIOPluginRef, void *infoWithHeader, IIOGeometry geometry);
     void (*sourceAddProperty)(IIOImageSourceRef, CFStringRef subDictionary, CFStringRef key, CFTypeRef value);
     CGImageRef (*pixelDataProviderGetSourceImage)(IIOPixelDataProviderRef);
     size_t (*writeSessionPutBytes)(IIOWriteSessionRef, const void *bytes, size_t count);

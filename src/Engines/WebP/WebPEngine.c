@@ -16,12 +16,6 @@
 #include <string.h>
 
 static CFStringRef const kWebPDictionary = CFSTR("{WebP}");
-static CFStringRef const kWebPCanvasWidth = CFSTR("CanvasPixelWidth");
-static CFStringRef const kWebPCanvasHeight = CFSTR("CanvasPixelHeight");
-static CFStringRef const kDelayTime = CFSTR("DelayTime");
-static CFStringRef const kUnclampedDelayTime = CFSTR("UnclampedDelayTime");
-static CFStringRef const kLoopCount = CFSTR("LoopCount");
-
 typedef struct WebPSource {
     WebPDemuxer *demux;
     uint32_t width, height, frames, loops, flags;
@@ -118,15 +112,8 @@ static void webpAddSourceProperties(IIOReadSessionRef session, IIOImageSourceRef
 {
     IIOPlusSource *source = sourceFor(session);
     WebPSource *s = source ? source->parsed : NULL;
-    if (s && s->frames > 1) {
-        long long loops = s->loops;
-        CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &loops);
-        if (number) {
-            gIIOPlusHost->sourceAddProperty(imageSource, kWebPDictionary, kLoopCount, number);
-            gIIOPlusHost->sourceAddProperty(imageSource, kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount, number);
-            CFRelease(number);
-        }
-    }
+    if (s && s->frames > 1)
+        IIOPlusAddSourceLoopCount(imageSource, kWebPDictionary, s->loops);
     IIOPlusSourceRelease(source);
 }
 
@@ -212,24 +199,7 @@ static void addFrameTiming(CFMutableDictionaryRef properties, WebPSource *s, siz
         return;
     double delay = frame.duration / 1000.0;
     WebPDemuxReleaseIterator(&frame);
-    CFMutableDictionaryRef webp = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                            &kCFTypeDictionaryValueCallBacks);
-    CFMutableDictionaryRef gif = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                           &kCFTypeDictionaryValueCallBacks);
-    if (webp && gif) {
-        IIOPlusSetNumber(webp, kUnclampedDelayTime, delay);
-        IIOPlusSetNumber(webp, kDelayTime, delay < 0.011 ? 0.1 : delay);
-        IIOPlusSetInteger(webp, kWebPCanvasWidth, s->width);
-        IIOPlusSetInteger(webp, kWebPCanvasHeight, s->height);
-        IIOPlusSetInteger(webp, kLoopCount, s->loops);
-        IIOPlusSetNumber(gif, kCGImagePropertyGIFUnclampedDelayTime, delay);
-        IIOPlusSetNumber(gif, kCGImagePropertyGIFDelayTime, delay < 0.011 ? 0.1 : delay);
-        IIOPlusSetInteger(gif, kCGImagePropertyGIFLoopCount, s->loops);
-        CFDictionarySetValue(properties, kWebPDictionary, webp);
-        CFDictionarySetValue(properties, kCGImagePropertyGIFDictionary, gif);
-    }
-    if (webp) CFRelease(webp);
-    if (gif) CFRelease(gif);
+    IIOPlusAddFrameTiming(properties, kWebPDictionary, delay, s->loops, s->width, s->height);
 }
 
 static bool webpInit(IIOPluginRef plugin, size_t index)
@@ -268,9 +238,9 @@ static bool webpInit(IIOPluginRef plugin, size_t index)
     CGImageRef image = IIOPlusCreateLazyImage(&description);
     if (!image)
         return false;
-    gIIOPlusHost->pluginSetImage(plugin, image);
+    bool ok = IIOPlusPluginSetImage(plugin, image);
     CGImageRelease(image);
-    return true;
+    return ok;
 }
 
 /* ---- destination ------------------------------------------------------------------------------ */

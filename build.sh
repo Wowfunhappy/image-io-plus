@@ -86,6 +86,28 @@ build_WebP() {
         "$DEPS/@ARCH@/lib/libwebpmux.a $DEPS/@ARCH@/lib/libwebpdemux.a $DEPS/@ARCH@/lib/libwebp.a $DEPS/@ARCH@/lib/libsharpyuv.a"
 }
 
+# build_adapter NAME "SOURCES" "LIBS" [extra compile flags]: an original ImageIO codec dylib's ABI.
+# Exports exactly the original's symbols, and loads libImageIOPlus so the registry hook is present
+# before ImageIO initializes. The load is weak: nothing is imported from it, and an adapter whose
+# libImageIOPlus is missing (midway through an install or uninstall) must still load, so that every
+# process linking ImageIO keeps launching.
+build_adapter() {
+    local name="$1" sources="$2" libs="$3"; shift 3
+    for arch in $ARCHS; do
+        rm -rf "$OBJ/$arch/$name"
+        for f in $sources; do
+            compile "$arch" "$OBJ/$arch/$name/$(basename "${f%.*}").o" "$ROOT/$f" "$@"
+        done
+    done
+    local exports="$OBJ/$name.exports"
+    sed 's/^_//' "$ROOT/docs/abi/$name.x86_64.exports" | sed 's/^/_/' > "$exports"
+    link_dylib "$name" "$exports" "$libs" "-Wl,-weak_library,$RES/libImageIOPlus.dylib"
+}
+
+build_GIF() {
+    build_adapter libGIF "src/Adapters/GIF/GIFAdapter.c" "$DEPS/@ARCH@/lib/libgif.a"
+}
+
 # ---- gates ------------------------------------------------------------------------------------------
 
 # Every adapter exports exactly the original dylib's symbols, on both architectures.
@@ -104,7 +126,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP}"
+COMPONENTS="${*:-ImageIOPlus WebP GIF}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

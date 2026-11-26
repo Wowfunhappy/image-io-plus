@@ -2,7 +2,9 @@
 
 #include <libkern/OSAtomic.h>
 #include <pthread.h>
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
+#include <sys/sysctl.h>
 #include <string.h>
 
 const IIOPlusHost *gIIOPlusHost;
@@ -10,6 +12,19 @@ const IIOPlusHost *gIIOPlusHost;
 void IIOPlusEngineSetHost(const IIOPlusHost *host)
 {
     gIIOPlusHost = host;
+}
+
+unsigned IIOPlusProcessorCount(void)
+{
+    static unsigned count;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int n = 1;
+        size_t size = sizeof n;
+        sysctlbyname("hw.activecpu", &n, &size, NULL, 0);
+        count = n < 1 ? 1 : n > 8 ? 8 : (unsigned)n;
+    });
+    return count;
 }
 
 bool IIOPlusCheckGeometry(size_t width, size_t height, size_t bytesPerPixel, size_t *bytesPerRow, size_t *bytes)
@@ -383,5 +398,128 @@ bool IIOPlusWriteAll(IIOWriteSessionRef session, const void *bytes, size_t lengt
         p += written;
         length -= written;
     }
+    return true;
+}
+
+/* ---- animation timing ------------------------------------------------------------------------ */
+
+static CFStringRef const kDelayTimeKey = CFSTR("DelayTime");
+static CFStringRef const kUnclampedDelayTimeKey = CFSTR("UnclampedDelayTime");
+static CFStringRef const kLoopCountKey = CFSTR("LoopCount");
+static CFStringRef const kCanvasWidthKey = CFSTR("CanvasPixelWidth");
+static CFStringRef const kCanvasHeightKey = CFSTR("CanvasPixelHeight");
+
+void IIOPlusAddFrameTiming(CFMutableDictionaryRef properties, CFStringRef formatDictionary, double delay,
+                           long long loopCount, size_t canvasWidth, size_t canvasHeight)
+{
+    if (!properties)
+        return;
+    /* Clients clamp tiny delays to 0.1 s, as ImageIO does for GIF. */
+    double clamped = delay < 0.011 ? 0.1 : delay;
+    CFMutableDictionaryRef gif = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                           &kCFTypeDictionaryValueCallBacks);
+    if (gif) {
+        IIOPlusSetNumber(gif, kCGImagePropertyGIFUnclampedDelayTime, delay);
+        IIOPlusSetNumber(gif, kCGImagePropertyGIFDelayTime, clamped);
+        IIOPlusSetInteger(gif, kCGImagePropertyGIFLoopCount, loopCount);
+        CFDictionarySetValue(properties, kCGImagePropertyGIFDictionary, gif);
+        CFRelease(gif);
+    }
+    if (!formatDictionary)
+        return;
+    CFMutableDictionaryRef format = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                              &kCFTypeDictionaryValueCallBacks);
+    if (format) {
+        IIOPlusSetNumber(format, kUnclampedDelayTimeKey, delay);
+        IIOPlusSetNumber(format, kDelayTimeKey, clamped);
+        IIOPlusSetInteger(format, kLoopCountKey, loopCount);
+        IIOPlusSetInteger(format, kCanvasWidthKey, (long long)canvasWidth);
+        IIOPlusSetInteger(format, kCanvasHeightKey, (long long)canvasHeight);
+        CFDictionarySetValue(properties, formatDictionary, format);
+        CFRelease(format);
+    }
+}
+
+void IIOPlusAddSourceLoopCount(IIOImageSourceRef source, CFStringRef formatDictionary, long long loopCount)
+{
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &loopCount);
+    if (!number)
+        return;
+    gIIOPlusHost->sourceAddProperty(source, kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount, number);
+    if (formatDictionary)
+        gIIOPlusHost->sourceAddProperty(source, formatDictionary, kLoopCountKey, number);
+    CFRelease(number);
+}
+
+/* ---- geometry transforms --------------------------------------------------------------------- */
+
+void IIOPlusTransformedSize(const IIOPlusTransform *t, size_t *width, size_t *height)
+{
+    bool swap = (t->quarterTurnsCCW & 1) != 0;
+    *width = swap ? t->cropHeight : t->cropWidth;
+    *height = swap ? t->cropWidth : t->cropHeight;
+}
+
+bool IIOPlusTransformIsIdentity(const IIOPlusTransform *t, size_t sourceWidth, size_t sourceHeight)
+{
+    return t->cropX == 0 && t->cropY == 0 && t->cropWidth == sourceWidth && t->cropHeight == sourceHeight &&
+           (t->quarterTurnsCCW & 3) == 0 && t->mirrorAxis < 0;
+}
+
+void IIOPlusApplyTransform(const IIOPlusTransform *t, const uint8_t *src, size_t srcBytesPerRow,
+                           uint8_t *dst, size_t dstBytesPerRow, size_t bytesPerPixel)
+{
+    size_t cw = t->cropWidth, ch = t->cropHeight, ow, oh;
+    IIOPlusTransformedSize(t, &ow, &oh);
+    int turns = t->quarterTurnsCCW & 3;
+    for (size_t y = 0; y < oh; y++) {
+        uint8_t *out = dst + y * dstBytesPerRow;
+        for (size_t x = 0; x < ow; x++, out += bytesPerPixel) {
+            /* Undo the mirror, then the rotation, to find the cropped-source pixel. */
+            size_t rx = t->mirrorAxis == 0 ? ow - 1 - x : x;
+            size_t ry = t->mirrorAxis == 1 ? oh - 1 - y : y;
+            size_t sx, sy;
+            switch (turns) {
+            case 0: sx = rx; sy = ry; break;
+            case 1: sx = cw - 1 - ry; sy = rx; break;
+            case 2: sx = cw - 1 - rx; sy = ch - 1 - ry; break;
+            default: sx = ry; sy = ch - 1 - rx; break;
+            }
+            memcpy(out, src + (t->cropY + sy) * srcBytesPerRow + (t->cropX + sx) * bytesPerPixel, bytesPerPixel);
+        }
+    }
+}
+
+/* ---- handing images to ImageIO ---------------------------------------------------------------- */
+
+bool IIOPlusPluginSetImage(IIOPluginRef plugin, CGImageRef image)
+{
+    if (!plugin || !image)
+        return false;
+    CGColorSpaceRef space = CGImageGetColorSpace(image);
+    CGBitmapInfo info = CGImageGetBitmapInfo(image);
+    IIOGeometry geometry = {
+        .width = CGImageGetWidth(image),
+        .height = CGImageGetHeight(image),
+        .bitsPerComponent = CGImageGetBitsPerComponent(image),
+        .bitsPerPixel = CGImageGetBitsPerPixel(image),
+        .bytesPerRow = CGImageGetBytesPerRow(image),
+        .colorModel = space && CGColorSpaceGetModel(space) == kCGColorSpaceModelMonochrome ? 0x47524159u /* 'GRAY' */
+                                                                                           : 0x52474220u /* 'RGB ' */,
+        .colorSpace = space,
+        .alphaInfo = CGImageGetAlphaInfo(image),
+        .isFloat = (info & kCGBitmapFloatComponents) != 0,
+        .isLittleEndian = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder16Little ||
+                          (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little,
+    };
+    /* ImageIO requires the info argument to begin with a CFDictionary; it reads, not keeps, it. */
+    struct { CFMutableDictionaryRef header; } header = {
+        CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)
+    };
+    if (!header.header)
+        return false;
+    gIIOPlusHost->pluginSetGeometry(plugin, &header, geometry);
+    CFRelease(header.header);
+    gIIOPlusHost->pluginSetImage(plugin, image);
     return true;
 }
