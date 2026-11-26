@@ -141,6 +141,13 @@ build_TIFF() {
     build_adapter libTIFF "src/Adapters/TIFF/TIFFAdapter.c" "$d/libtiff.a $d/libjpeg.a $d/libz.a"
 }
 
+build_OpenEXR() {
+    local d="$DEPS/@ARCH@/lib"
+    build_adapter libOpenEXR "src/Adapters/OpenEXR/OpenEXRAdapter.cc src/Adapters/OpenEXR/Gamma.c" \
+        "$d/libOpenEXR-3_5.a $d/libOpenEXRCore-3_5.a $d/libIlmThread-3_5.a $d/libIex-3_5.a $d/libImath-3_2.a $d/libdeflate.a $CXX_RUNTIME -framework CoreFoundation" \
+        -ffp-contract=off -I"$DEPS/x86_64/include/OpenEXR" -I"$DEPS/x86_64/include/Imath"
+}
+
 build_PNG() {
     build_adapter libPng "src/Adapters/PNG/PNGAdapter.c" "$DEPS/@ARCH@/lib/libpng16.a $DEPS/@ARCH@/lib/libz.a"
 }
@@ -167,7 +174,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

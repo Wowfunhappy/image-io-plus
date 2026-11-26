@@ -1,7 +1,8 @@
 /*
- * iiop-convert [-q QUALITY] [-r ORIENTATION] INPUT UTI OUTPUT
+ * iiop-convert [-f] [-q QUALITY] [-r ORIENTATION] INPUT UTI OUTPUT
  * Re-encodes image 0 of INPUT as UTI through CGImageDestination (QUALITY 0...1 sets
- * kCGImageDestinationLossyCompressionQuality; ORIENTATION 1-8 sets kCGImagePropertyOrientation).
+ * kCGImageDestinationLossyCompressionQuality; ORIENTATION 1-8 sets kCGImagePropertyOrientation;
+ * -f decodes INPUT with kCGImageSourceShouldAllowFloat).
  */
 #include <ApplicationServices/ApplicationServices.h>
 #include <getopt.h>
@@ -13,8 +14,10 @@ int main(int argc, char **argv)
 {
     double quality = -1;
     int orientation = 0, option;
-    while ((option = getopt(argc, argv, "q:r:")) != -1) {
-        if (option == 'q') quality = atof(optarg);
+    bool allowFloat = false;
+    while ((option = getopt(argc, argv, "fq:r:")) != -1) {
+        if (option == 'f') allowFloat = true;
+        else if (option == 'q') quality = atof(optarg);
         else if (option == 'r') orientation = atoi(optarg);
         else return 2;
     }
@@ -27,7 +30,10 @@ int main(int argc, char **argv)
     CFURLRef inURL = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)input, (CFIndex)strlen(input), false);
     CFURLRef outURL = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)output, (CFIndex)strlen(output), false);
     CGImageSourceRef source = CGImageSourceCreateWithURL(inURL, NULL);
-    CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
+    const void *keys[] = { kCGImageSourceShouldAllowFloat };
+    const void *values[] = { kCFBooleanTrue };
+    CFDictionaryRef decodeOptions = allowFloat ? CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
+    CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, decodeOptions) : NULL;
     if (!image) {
         fprintf(stderr, "%s: cannot read\n", input);
         return 1;
