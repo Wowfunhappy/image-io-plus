@@ -108,6 +108,10 @@ build_GIF() {
     build_adapter libGIF "src/Adapters/GIF/GIFAdapter.c" "$DEPS/@ARCH@/lib/libgif.a"
 }
 
+build_Radiance() {
+    build_adapter libRadiance "src/Adapters/Radiance/RadianceAdapter.c" "" -ffp-contract=off
+}
+
 # ---- gates ------------------------------------------------------------------------------------------
 
 # Every adapter exports exactly the original dylib's symbols, on both architectures.
@@ -126,7 +130,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP GIF}"
+COMPONENTS="${*:-ImageIOPlus WebP GIF Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
