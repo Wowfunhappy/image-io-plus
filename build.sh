@@ -97,6 +97,11 @@ build_JXL() {
         "$d/libjxl.a $d/libjxl_cms.a $d/libhwy.a $d/libbrotlienc.a $d/libbrotlidec.a $d/libbrotlicommon.a $d/liblcms2.a $CXX_RUNTIME"
 }
 
+build_HEIF() {
+    local d="$DEPS/@ARCH@/lib"
+    build_engine libHEIF "src/Engines/HEIF/HEIFEngine.c" "$d/libheif.a $d/libde265.a $d/libkvazaar.a $CXX_RUNTIME"
+}
+
 # build_adapter NAME "SOURCES" "LIBS" [extra compile flags]: an original ImageIO codec dylib's ABI.
 # Exports exactly the original's symbols, and loads libImageIOPlus so the registry hook is present
 # before ImageIO initializes. The load is weak: nothing is imported from it, and an adapter whose
@@ -145,7 +150,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL GIF PNG Radiance}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF GIF PNG Radiance}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

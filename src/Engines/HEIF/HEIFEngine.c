@@ -9,6 +9,7 @@
 #include "../Common/EngineSupport.h"
 
 #include <libheif/heif.h>
+#include <libheif/heif_sequences.h>
 
 #include <dispatch/dispatch.h>
 
@@ -18,14 +19,40 @@
 typedef struct HEIFSource {
     heif_context *context;
     size_t count;
-    heif_item_id *ids;           /* primary first */
+    heif_item_id *ids;           /* still images, primary first */
+
+    /* An image sequence (msf1), when the file has no still images. Its track only decodes
+     * forward, so frames come from a context of their own, recreated to go back. */
+    bool sequence;
+    CFDataRef data;
+    double frameDuration;        /* seconds; the sequence's average */
+    long long loops;
+    uint16_t sequenceWidth, sequenceHeight;
+    bool sequenceAlpha;
+    heif_context *sequenceContext;
+    heif_track *sequenceTrack;
+    size_t sequenceNext;         /* the frame the track decodes next */
 } HEIFSource;
+
+static void closeSequence(HEIFSource *s)
+{
+    if (s->sequenceTrack)
+        heif_track_release(s->sequenceTrack);
+    if (s->sequenceContext)
+        heif_context_free(s->sequenceContext);
+    s->sequenceTrack = NULL;
+    s->sequenceContext = NULL;
+    s->sequenceNext = 0;
+}
 
 static void releaseHEIFSource(void *parsed)
 {
     HEIFSource *s = parsed;
+    closeSequence(s);
     if (s->context)
         heif_context_free(s->context);
+    if (s->data)
+        CFRelease(s->data);
     free(s->ids);
     free(s);
 }
@@ -42,6 +69,47 @@ static void applyLimits(heif_context *context)
         limits->max_total_memory = IIOPLUS_MAX_DECODED_BYTES * 2;
     if (limits->max_color_profile_size == 0 || limits->max_color_profile_size > (4u << 20))
         limits->max_color_profile_size = 4u << 20;
+}
+
+static heif_context *openContext(CFDataRef data)
+{
+    heif_context *context = heif_context_alloc();
+    if (!context)
+        return NULL;
+    applyLimits(context);
+    if (heif_context_read_from_memory_without_copy(context, CFDataGetBytePtr(data), (size_t)CFDataGetLength(data),
+                                                   NULL).code != heif_error_Ok) {
+        heif_context_free(context);
+        return NULL;
+    }
+    return context;
+}
+
+/* Counts the first visual track's frames without decoding them. */
+static bool scanSequence(HEIFSource *s)
+{
+    heif_context *context = openContext(s->data);
+    heif_track *track = context ? heif_context_get_track(context, 0) : NULL;
+    bool ok = track != NULL;
+    if (ok) {
+        ok = heif_track_get_image_resolution(track, &s->sequenceWidth, &s->sequenceHeight).code == heif_error_Ok;
+        s->sequenceAlpha = heif_track_has_alpha_channel(track) != 0;
+        s->loops = heif_track_get_number_of_repetitions(track);
+        heif_raw_sequence_sample *sample;
+        while (ok && s->count < IIOPLUS_MAX_FRAMES &&
+               heif_track_get_next_raw_sequence_sample(track, &sample).code == heif_error_Ok) {
+            heif_raw_sequence_sample_release(sample);
+            s->count++;
+        }
+        uint32_t timescale = heif_context_get_sequence_timescale(context);
+        if (s->count && timescale)
+            s->frameDuration = (double)heif_context_get_sequence_duration(context) / timescale / s->count;
+    }
+    if (track)
+        heif_track_release(track);
+    if (context)
+        heif_context_free(context);
+    return ok && s->count > 0;
 }
 
 static void *parseHEIF(CFDataRef data, bool final, IIOSourceStatus *status)
@@ -62,6 +130,17 @@ static void *parseHEIF(CFDataRef data, bool final, IIOSourceStatus *status)
     heif_error error = heif_context_read_from_memory_without_copy(s->context, CFDataGetBytePtr(data),
                                                                   (size_t)CFDataGetLength(data), NULL);
     int top = error.code == heif_error_Ok ? heif_context_get_number_of_top_level_images(s->context) : 0;
+    if (top <= 0 && error.code == heif_error_Ok && heif_context_has_sequence(s->context)) {
+        s->sequence = true;
+        s->data = CFRetain(data);
+        if (!scanSequence(s)) {
+            releaseHEIFSource(s);
+            *status = -4;
+            return NULL;
+        }
+        *status = 0;
+        return s;
+    }
     heif_item_id primary = 0;
     if (top <= 0 || top > (int)IIOPLUS_MAX_FRAMES ||
         heif_context_get_primary_image_ID(s->context, &primary).code != heif_error_Ok) {
@@ -107,7 +186,8 @@ static size_t heicCount(IIOReadSessionRef session, IIOSourceStatus *status) { re
 
 typedef struct DecodeContext {
     IIOPlusSource *source;
-    heif_image_handle *handle;
+    heif_image_handle *handle;   /* still images */
+    size_t frame;                /* sequences */
     size_t width, height;
     int bits;
     bool alpha;
@@ -116,7 +196,8 @@ typedef struct DecodeContext {
 static void releaseDecodeContext(void *context)
 {
     DecodeContext *c = context;
-    heif_image_handle_release(c->handle);
+    if (c->handle)
+        heif_image_handle_release(c->handle);
     IIOPlusSourceRelease(c->source);
     free(c);
 }
@@ -129,8 +210,30 @@ static bool decodeHEIF(void *context, uint8_t *pixels, size_t bytesPerRow)
                                  : (c->alpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB);
     heif_decoding_options *options = heif_decoding_options_alloc();
     heif_image *image = NULL;
+    heif_error error = { heif_error_Decoder_plugin_error, heif_suberror_Unspecified, "" };
     pthread_mutex_lock(&c->source->lock);
-    heif_error error = heif_decode_image(c->handle, &image, heif_colorspace_RGB, chroma, options);
+    if (c->handle) {
+        error = heif_decode_image(c->handle, &image, heif_colorspace_RGB, chroma, options);
+    } else {
+        HEIFSource *s = c->source->parsed;
+        if (s->sequenceTrack && c->frame < s->sequenceNext)
+            closeSequence(s);
+        if (!s->sequenceTrack) {
+            s->sequenceContext = openContext(s->data);
+            s->sequenceTrack = s->sequenceContext ? heif_context_get_track(s->sequenceContext, 0) : NULL;
+        }
+        while (s->sequenceTrack) {
+            error = heif_track_decode_next_image(s->sequenceTrack, &image, heif_colorspace_RGB, chroma, options);
+            if (error.code != heif_error_Ok) {
+                closeSequence(s);
+                break;
+            }
+            if (s->sequenceNext++ == c->frame)
+                break;
+            heif_image_release(image);
+            image = NULL;
+        }
+    }
     pthread_mutex_unlock(&c->source->lock);
     heif_decoding_options_free(options);
     if (error.code != heif_error_Ok || !image)
@@ -208,10 +311,48 @@ static void addExif(CFMutableDictionaryRef properties, const heif_image_handle *
     free(exif);
 }
 
+static CFStringRef const kHEICSDictionary = CFSTR("{HEICS}");
+
+/* Takes over the caller's reference to `source`. */
+static bool sequenceInit(IIOPluginRef plugin, IIOPlusSource *source, HEIFSource *s, size_t index)
+{
+    DecodeContext *context = calloc(1, sizeof *context);
+    if (!context) {
+        IIOPlusSourceRelease(source);
+        return false;
+    }
+    context->source = source;
+    context->frame = index;
+    context->width = s->sequenceWidth;
+    context->height = s->sequenceHeight;
+    context->bits = 8;
+    context->alpha = s->sequenceAlpha;
+    CFMutableDictionaryRef properties = gIIOPlusHost->pluginGetProperties(plugin);
+    IIOPlusSetBasicProperties(properties, context->width, context->height, 8, context->alpha, false, 0, IIOPlusSRGBColorSpace());
+    IIOPlusAddFrameTiming(properties, kHEICSDictionary, s->frameDuration, s->loops, context->width, context->height);
+    IIOPlusImageDescription description = {
+        .width = context->width, .height = context->height, .bitsPerComponent = 8, .bitsPerPixel = 32,
+        .bitmapInfo = (CGBitmapInfo)(context->alpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast),
+        .colorSpace = IIOPlusSRGBColorSpace(), .decode = decodeHEIF, .context = context,
+        .releaseContext = releaseDecodeContext,
+    };
+    if (!IIOPlusCheckGeometry(context->width, context->height, 4, &description.bytesPerRow, NULL)) {
+        releaseDecodeContext(context);
+        return false;
+    }
+    CGImageRef image = IIOPlusCreateLazyImage(&description);
+    bool ok = image && IIOPlusPluginSetImage(plugin, image);
+    if (image)
+        CGImageRelease(image);
+    return ok;
+}
+
 static bool heifInit(IIOPluginRef plugin, size_t index, IIOPlusFormat format)
 {
     IIOPlusSource *source = sourceFor(gIIOPlusHost->pluginGetSession(plugin), format);
     HEIFSource *s = source ? source->parsed : NULL;
+    if (s && s->sequence)
+        return index < s->count && sequenceInit(plugin, source, s, index);
     heif_image_handle *handle = NULL;
     if (s && index < s->count) {
         pthread_mutex_lock(&source->lock);
@@ -353,8 +494,31 @@ static bool heifWrite(IIOWriteSessionRef session, CFDictionaryRef destinationPro
     return ok;
 }
 
-static const IIOPlusFormatCallbacks kHEIFCallbacks = { .imageCount = heifCount, .init = heifInitHEIF, .write = heifWrite };
-static const IIOPlusFormatCallbacks kHEICCallbacks = { .imageCount = heicCount, .init = heifInitHEIC, .write = heifWrite };
+static void addSourceProperties(IIOReadSessionRef session, IIOImageSourceRef imageSource, IIOPlusFormat format)
+{
+    IIOPlusSource *source = sourceFor(session, format);
+    HEIFSource *s = source ? source->parsed : NULL;
+    if (s && s->sequence && s->count > 1)
+        IIOPlusAddSourceLoopCount(imageSource, kHEICSDictionary, s->loops);
+    IIOPlusSourceRelease(source);
+}
+
+static void heifSourceProperties(IIOReadSessionRef session, IIOImageSourceRef imageSource, IIOSourceStatus *status)
+{
+    addSourceProperties(session, imageSource, IIOPlusFormatHEIF);
+}
+
+static void heicSourceProperties(IIOReadSessionRef session, IIOImageSourceRef imageSource, IIOSourceStatus *status)
+{
+    addSourceProperties(session, imageSource, IIOPlusFormatHEIC);
+}
+
+static const IIOPlusFormatCallbacks kHEIFCallbacks = {
+    .imageCount = heifCount, .addSourceProperties = heifSourceProperties, .init = heifInitHEIF, .write = heifWrite,
+};
+static const IIOPlusFormatCallbacks kHEICCallbacks = {
+    .imageCount = heicCount, .addSourceProperties = heicSourceProperties, .init = heifInitHEIC, .write = heifWrite,
+};
 
 __attribute__((visibility("default"))) const IIOPlusFormatCallbacks *IIOPlusEngineGetCallbacks(const IIOPlusHost *host, IIOPlusFormat format)
 {
