@@ -212,6 +212,8 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
   ColorSync and CoreGraphics, and has generated structural and deterministic mutation tests.
 * `iiop-format-fixtures` generates SGI, MPO, PSD and oversized-dimension JPEG regressions.
 * `tests/gen/icc_cve.py` writes ICC profiles and PNGs carrying the published ColorSync triggers.
+* `tests/gen/bounds_regress.py` writes regression files for the PSD layer-record and JPEG 2000
+  palette bounds fixes (its header says what a fixed build reports).
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

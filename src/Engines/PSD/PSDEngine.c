@@ -423,7 +423,13 @@ static CFArrayRef copyLayerNames(const PSDSource *s)
                     unicode = CFStringCreateWithCharacters(kCFAllocatorDefault, text, (CFIndex)n);
                 }
             }
-            q += 12 + (((size_t)length + 1) & ~(size_t)1);
+            /* Blocks are padded to even lengths; a final odd block may lack its pad byte. The
+             * check above covers only the unpadded length, so stop here rather than step past
+             * extraEnd, where the unsigned remainder would wrap. */
+            size_t padded = ((size_t)length + 1) & ~(size_t)1;
+            if (padded > extraEnd - q - 12)
+                break;
+            q += 12 + padded;
         }
         CFStringRef name = unicode ? CFRetain(unicode) :
             CFStringCreateWithBytes(kCFAllocatorDefault, p + pascalAt + 1, (CFIndex)pascalLength,

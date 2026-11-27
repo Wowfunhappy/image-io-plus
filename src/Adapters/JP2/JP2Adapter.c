@@ -99,6 +99,7 @@ typedef struct Header {
     int paletteEntries, paletteColumns;
     uint8_t paletteDepth[256];
     const uint8_t *paletteData; /* entries x columns, bytes per value from depth */
+    size_t paletteLength;       /* validated bytes at paletteData */
     bool alpha, premultiplied;
     bool labCustom;             /* CIELab colr with explicit parameters */
     uint32_t lab[7];            /* rl, ol, ra, oa, rb, ob, il */
@@ -164,16 +165,23 @@ static void parseJP2Header(const uint8_t *box, size_t length, Header *h)
             int entries = be16(payload), columns = payload[2];
             if (entries < 1 || entries > 1024 || columns < 1 || (size_t)columns + 3 > size)
                 continue;
+            /* The whole box is validated before any of it replaces an earlier pclr: depths left
+             * from a rejected box would no longer describe paletteData. Depths are at most 38
+             * bits (ISO/IEC 15444-1 I.5.3.4). */
             size_t perEntry = 0;
-            for (int c = 0; c < columns; c++) {
-                h->paletteDepth[c] = payload[3 + c];
-                perEntry += ((payload[3 + c] & 0x7f) + 1 + 7) / 8;
+            bool valid = true;
+            for (int c = 0; c < columns && valid; c++) {
+                int bits = (payload[3 + c] & 0x7f) + 1;
+                valid = bits <= 38;
+                perEntry += (size_t)(bits + 7) / 8;
             }
-            if (3 + (size_t)columns + perEntry * entries > size)
+            if (!valid || 3 + (size_t)columns + perEntry * entries > size)
                 continue;
+            memcpy(h->paletteDepth, payload + 3, (size_t)columns);
             h->paletteEntries = entries;
             h->paletteColumns = columns;
             h->paletteData = payload + 3 + columns;
+            h->paletteLength = perEntry * entries;
         } else if (type == FOURCC('c', 'd', 'e', 'f') && size >= 2) {
             int n = be16(payload);
             h->channelCount = 0;
@@ -695,8 +703,11 @@ static int paletteValue(const Header *h, int entry, int column)
         perEntry += ((h->paletteDepth[c] & 0x7f) + 1 + 7) / 8;
     for (int c = 0; c < column; c++)
         offset += ((h->paletteDepth[c] & 0x7f) + 1 + 7) / 8;
-    const uint8_t *p = h->paletteData + (size_t)entry * perEntry + offset;
     int bits = (h->paletteDepth[column] & 0x7f) + 1, bytes = (bits + 7) / 8;
+    size_t at = (size_t)entry * perEntry + offset;
+    if (column >= h->paletteColumns || bits > 38 || at > h->paletteLength || (size_t)bytes > h->paletteLength - at)
+        return 0;
+    const uint8_t *p = h->paletteData + at;
     int64_t v = 0;
     for (int i = 0; i < bytes; i++)
         v = v << 8 | p[i];
