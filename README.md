@@ -89,6 +89,11 @@ ABIs are in [docs/abi/](docs/abi/).
   image-directory graph, dimensions, bit depths, and every tile/strip extent. Lossless-JPEG tiles
   must agree with the TIFF sample count, and the component combination used by CVE-2025-43300 is
   rejected before RawCamera's decoder runs. Other camera RAW formats are passed through unchanged.
+* **ICC rebuilding.** ImageIO's three ICC-construction imports are guarded. Embedded profiles are
+  parsed with bounded 64-bit arithmetic and rebuilt into compact profiles before ColorSync sees
+  them; malformed profiles become the standard RGB, gray, or CMYK space. Matrix/TRC curves are
+  regenerated, and LUT, named-color, and colorant tables are admitted only after their complete
+  nested layout has been validated.
 * **No fall-through to the old code.** A file the new library rejects is rejected; nothing
   retries it with Apple's original decoder.
 * **Fuzzing.** 2,400 mutated files covering every format (4,800 decodes) went through
@@ -160,6 +165,8 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
 * `iiop-types` lists ImageIO's registered types.
 * `iiop-dng-guard` runs structural DNG/CVE regressions and validates DNG corpora without invoking
   RawCamera. Its deterministic mutation mode exercises the bounded parser directly.
+* `iiop-icc` validates and reconstructs a profile corpus, checks the rebuilt output with both
+  ColorSync and CoreGraphics, and has generated structural and deterministic mutation tests.
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

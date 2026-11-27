@@ -18,6 +18,9 @@ typedef struct IIOPlusImageIO {
     IIOPluginInfo ***pluginList;
     OSSpinLock *pluginLock;
     void **dlsymImport;     /* ImageIO's bound pointer for dlsym */
+    void **colorSyncProfileCreateImport;
+    void **colorSpaceCreateWithICCProfileImport;
+    void **colorSpaceCreateICCBasedImport;
 } IIOPlusImageIO;
 
 /* Locates ImageIO, checks it is a build whose layout the registry code was written against, and

@@ -59,16 +59,16 @@ FRAMEWORKS="-framework ApplicationServices -framework CoreFoundation"
 
 # ---- components -------------------------------------------------------------------------------------
 
-ENGINE_COMMON="src/Engines/Common/EngineSupport.c src/Engines/Common/Color.c src/Engines/Common/Exif.c"
+ENGINE_COMMON="src/Engines/Common/EngineSupport.c src/Engines/Common/Color.c src/Engines/Common/Exif.c src/Common/ICCProfile.c"
 
 build_ImageIOPlus() {
     for arch in $ARCHS; do
         for f in src/ImageIOPlus/Host.c src/ImageIOPlus/Registry.c src/ImageIOPlus/Identify.c \
-                 src/ImageIOPlus/DNGGuard.c; do
+                 src/ImageIOPlus/DNGGuard.c src/ImageIOPlus/ICCHooks.c src/Common/ICCProfile.c; do
             compile "$arch" "$OBJ/$arch/libImageIOPlus/$(basename "${f%.*}").o" "$ROOT/$f"
         done
     done
-    link_dylib libImageIOPlus "$ROOT/src/ImageIOPlus/libImageIOPlus.exports" "" -framework CoreFoundation
+    link_dylib libImageIOPlus "$ROOT/src/ImageIOPlus/libImageIOPlus.exports" "" $FRAMEWORKS
 }
 
 build_engine() { # build_engine NAME "SOURCES" "LIBS" [extra compile flags]

@@ -245,8 +245,12 @@ bool IIOPlusHostAttach(IIOPlusImageIO *imageio, IIOPlusHost *host)
         return false;
     }
     imageio->dlsymImport = findImportSlot(&image, "_dlsym");
-    if (!imageio->dlsymImport) {
-        IIOPlusLog("ImageIO's dlsym import was not found; new formats are not registered");
+    imageio->colorSyncProfileCreateImport = findImportSlot(&image, "_ColorSyncProfileCreate");
+    imageio->colorSpaceCreateWithICCProfileImport = findImportSlot(&image, "_CGColorSpaceCreateWithICCProfile");
+    imageio->colorSpaceCreateICCBasedImport = findImportSlot(&image, "_CGColorSpaceCreateICCBased");
+    if (!imageio->dlsymImport || !imageio->colorSyncProfileCreateImport ||
+        !imageio->colorSpaceCreateWithICCProfileImport || !imageio->colorSpaceCreateICCBasedImport) {
+        IIOPlusLog("ImageIO's required import slots were not found; protection and new formats are not installed");
         return false;
     }
     return true;

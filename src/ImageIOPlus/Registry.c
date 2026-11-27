@@ -16,6 +16,7 @@
 #include "Host.h"
 #include "Identify.h"
 #include "DNGGuard.h"
+#include "ICCHooks.h"
 
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -350,6 +351,8 @@ __attribute__((constructor)) static void IIOPlusRegister(void)
     if (getenv("IIOPLUS_DISABLE"))
         return;
     if (!IIOPlusHostAttach(&gImageIO, &gHost))
+        return;
+    if (!IIOPlusInstallICCHooks(&gImageIO))
         return;
 
     /* A lazy slot not yet bound points at ImageIO's stub helper, so the wrapper calls dlsym itself. */

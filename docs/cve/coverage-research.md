@@ -11,12 +11,20 @@ Mavericks security update, 18 July 2016), ImageIO-1052.
 |---|---|---|
 | M1 | Codec dylibs replaced: libjpeg-turbo 3.2.1, libpng 1.6.59, libtiff 4.7.2, giflib 6.1.3, OpenJPEG 2.5.4, OpenEXR 3.5.5, new Radiance reader | **M1 (codec)** |
 | M2 | Guard in front of RawCamera for DNG CVE-2025-43300 (**implemented**) | **M2 (DNG)** |
-| M3 | ICC profiles rebuilt before ColorSync parses them, for images opened through ImageIO | **M3 (ICC)** |
+| M3 | ICC profiles rebuilt before ColorSync parses them, for images opened through ImageIO (**implemented**) | **M3 (ICC)** |
 | M4 | Replacement ImageIO read plug-ins for SGI, PSD and MPO | **M4 (SGI/PSD/MPO)** |
 
 **Implementation note (2026-11-26).** M2 is now present in `libImageIOPlus.dylib`. It wraps only
 RawCamera's DNG Init callback, leaving every other camera RAW record and direct Core Image/Aperture
 call unchanged. See `imageio-internal.md` §8.1 for the validation boundary and regression evidence.
+
+M3 is also present in `libImageIOPlus.dylib`. The ImageIO imports of `ColorSyncProfileCreate`,
+`CGColorSpaceCreateWithICCProfile`, and `CGColorSpaceCreateICCBased` now receive only a freshly
+rebuilt profile or a standard-space replacement. The shared rebuilder checks the tag table,
+overlap and aliases; reconstructs standalone curves (including bounded conversion of `para` to
+`curv`); validates every offset, channel count, curve set, matrix and CLUT in `mAB`/`mBA`; and
+validates `mft1`, `mft2`, `ncl2`, and colorant-table sizes before copying their bounded payloads.
+The same boundary is used by the WebP, AVIF, JPEG XL and HEIF engines.
 
 **Research date:** 2026-11-26. Read with `tiff-jpeg.md`, `png-gif-radiance.md`, `jp2-exr-imageio.md`,
 `imageio-internal.md` and `../imageio-1052-internals.md`; this file corrects them where noted.

@@ -8,6 +8,7 @@
  * highlights clipped, which is how a 10.9 display can show them.
  */
 #include "EngineSupport.h"
+#include "../../Common/ICCProfile.h"
 
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -30,40 +31,20 @@ CGColorSpaceRef IIOPlusGrayColorSpace(void)
     return space;
 }
 
-static uint32_t be32(const uint8_t *p)
-{
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
-}
-
-static bool validICC(const uint8_t *profile, size_t length, bool gray)
-{
-    if (!profile || length < 132 || length > (16u << 20))
-        return false;
-    if (be32(profile) != length || memcmp(profile + 36, "acsp", 4) != 0)
-        return false;
-    uint32_t colorSpace = be32(profile + 16);
-    if (colorSpace != (gray ? 0x47524159u /* 'GRAY' */ : 0x52474220u /* 'RGB ' */))
-        return false;
-    uint32_t tags = be32(profile + 128);
-    if (tags == 0 || tags > 100 || 132 + (size_t)tags * 12 > length)
-        return false;
-    for (uint32_t i = 0; i < tags; i++) {
-        const uint8_t *entry = profile + 132 + i * 12;
-        uint32_t offset = be32(entry + 4), size = be32(entry + 8);
-        if (offset < 132 || size < 8 || offset > length || size > length - offset)
-            return false;
-    }
-    return true;
-}
-
 CGColorSpaceRef IIOPlusColorSpaceFromICC(const uint8_t *profile, size_t length, bool gray)
 {
-    if (!validICC(profile, length, gray))
-        return NULL;
     CFDataRef data = CFDataCreate(kCFAllocatorDefault, profile, (CFIndex)length);
-    CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
+    IIOPlusICCColorSpace color = IIOPlusICCUnknown;
+    CFDataRef clean = data ? IIOPlusICCSanitize(data, &color, NULL, 0) : NULL;
     if (data)
         CFRelease(data);
+    if (!clean || color != (gray ? IIOPlusICCGray : IIOPlusICCRGB)) {
+        if (clean)
+            CFRelease(clean);
+        return NULL;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(clean);
+    CFRelease(clean);
     if (!provider)
         return NULL;
     CGColorSpaceRef space = CGColorSpaceCreateICCBased(gray ? 1 : 3, NULL, provider,
