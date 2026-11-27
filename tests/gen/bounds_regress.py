@@ -12,6 +12,12 @@ makes a fixed or unfixed reader touch memory outside the file; each shows whethe
   with a second pclr box that declares 16-bit columns but carries no entries. The box used to be
   rejected only after its depths had replaced the valid palette's, so the valid palette was read
   with the wrong stride. Fixed: decodes exactly as pal.jp2 does.
+
+- jp2-narrow-palette.jp2 (src/Adapters/JP2/JP2Adapter.c, _cg_JP2GetPalette): pal.jp2 with its
+  palette cut to one column (the first) in its sRGB colour space. ImageIO builds a 3-component
+  indexed space and reads 3 bytes per entry, but the table had 1 byte per entry, so the colours
+  came from the heap beyond it. Fixed: decodes exactly as jp2-narrow-palette-ref.jp2, whose palette
+  has that column three times (grey).
 """
 import os
 import struct
@@ -53,6 +59,31 @@ def jp2(path):
     raise ValueError('no jp2h box')
 
 
+def narrowPalette(path, copies):
+    """pal.jp2 with each palette entry reduced to its first column, repeated `copies` times."""
+    data = open(path, 'rb').read()
+    for at, size, kind in boxes(data, 0, len(data)):
+        if kind != b'jp2h':
+            continue
+        body = b''
+        for b, bsize, bkind in boxes(data, at + 8, at + size):
+            box = data[b:b + bsize]
+            if bkind == b'pclr':
+                entries, columns = struct.unpack('>HB', box[8:11])
+                if columns != 3 or box[11:14] != b'\x07\x07\x07':
+                    raise ValueError('expected an 8-bit, 3-column palette')
+                table = box[14:14 + 3 * entries]
+                pclr = struct.pack('>HB', entries, copies) + b'\x07' * copies
+                pclr += b''.join(table[3 * e:3 * e + 1] * copies for e in range(entries))
+                box = struct.pack('>I', 8 + len(pclr)) + b'pclr' + pclr
+            elif bkind == b'cmap':
+                if copies == 1:  # one component mapped through column 0
+                    box = struct.pack('>I', 12) + b'cmap' + struct.pack('>HBB', 0, 1, 0)
+            body += box
+        return data[:at] + struct.pack('>I', 8 + len(body)) + b'jp2h' + body + data[at + size:]
+    raise ValueError('no jp2h box')
+
+
 def main():
     out = sys.argv[1]
     here = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +94,10 @@ def main():
         f.write(psd())
     with open(os.path.join(out, 'jp2-short-pclr.jp2'), 'wb') as f:
         f.write(jp2(pal))
+    with open(os.path.join(out, 'jp2-narrow-palette.jp2'), 'wb') as f:
+        f.write(narrowPalette(pal, 1))
+    with open(os.path.join(out, 'jp2-narrow-palette-ref.jp2'), 'wb') as f:
+        f.write(narrowPalette(pal, 3))
 
 
 if __name__ == '__main__':

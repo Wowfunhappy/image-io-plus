@@ -744,12 +744,18 @@ static bool pack(const opj_image_t *image, const JP2Info *info, const Storage *s
         for (size_t x = 0; x < width; x++, line += bytes) {
             uint8_t px[4];
             int v[4] = { 0, 0, 0, 0 };
-            if (expand) {
+            if (expand || s->paletteMode) {
                 const opj_image_comp_t *index = &image->comps[0];
                 size_t cx = x < index->w ? x : index->w - 1, cy = y < index->h ? y : index->h - 1;
                 int entry = index->data[cy * index->w + cx];
-                for (int i = 0; i < 4 && i < h->paletteColumns; i++)
-                    v[i] = paletteValue(h, entry, i);
+                if (s->paletteMode) {
+                    /* The pixel is an index into the colour table ImageIO builds from
+                     * _cg_JP2GetPalette, which has paletteEntries entries. */
+                    v[0] = entry < 0 ? 0 : entry >= h->paletteEntries ? h->paletteEntries - 1 : entry;
+                } else {
+                    for (int i = 0; i < 4 && i < h->paletteColumns; i++)
+                        v[i] = paletteValue(h, entry, i);
+                }
             } else {
                 for (size_t i = 0; i < 4; i++)
                     if (colors[i] >= 0)
@@ -940,7 +946,11 @@ EXPORT void _cg_JP2GetDisplayResolution(JP2Info *info, float *xdpi, float *ydpi)
         *ydpi = 72.0f;
 }
 
-/* The palette as interleaved 8-bit entries (caller frees), for at most `maxComponents` columns. */
+/* The palette as interleaved 8-bit entries of `maxComponents` bytes each (caller frees).
+ * ImageIO passes the component count of the colour space it builds, ignores *numComponents and
+ * has CGColorSpaceCreateIndexed read numEntries x maxComponents bytes, so the table always has that
+ * size: columns the palette lacks repeat its last column (a one-column palette in an RGB space is
+ * grey), and columns beyond maxComponents are left out. */
 EXPORT uint8_t *_cg_JP2GetPalette(JP2Info *info, int maxComponents, int *numEntries, int *numComponents)
 {
     if (numEntries)
@@ -948,16 +958,18 @@ EXPORT uint8_t *_cg_JP2GetPalette(JP2Info *info, int maxComponents, int *numEntr
     if (numComponents)
         *numComponents = 0;
     Storage *s = info ? info->storage : NULL;
-    if (!s || !info->palette || !paletteUsable(&s->header) || maxComponents <= 0)
+    if (!s || !info->palette || !paletteUsable(&s->header) || maxComponents <= 0 || maxComponents > 32)
         return NULL;
     const Header *h = &s->header;
-    int columns = h->paletteColumns < maxComponents ? h->paletteColumns : maxComponents;
-    uint8_t *out = malloc((size_t)h->paletteEntries * columns);
+    int columns = maxComponents;
+    uint8_t *out = malloc((size_t)h->paletteEntries * (size_t)columns);
     if (!out)
         return NULL;
     for (int e = 0; e < h->paletteEntries; e++)
-        for (int c = 0; c < columns; c++)
-            out[e * columns + c] = h->paletteData[e * h->paletteColumns + c];
+        for (int c = 0; c < columns; c++) {
+            int from = c < h->paletteColumns ? c : h->paletteColumns - 1;
+            out[(size_t)e * columns + c] = h->paletteData[(size_t)e * h->paletteColumns + from];
+        }
     if (numEntries)
         *numEntries = h->paletteEntries;
     if (numComponents)
