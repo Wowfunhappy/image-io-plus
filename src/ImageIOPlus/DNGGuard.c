@@ -280,7 +280,7 @@ static bool parseJPEGFrame(DNGParser *parser, uint32_t offset, uint32_t byteCoun
         if (!readBytes(parser, position++, &byte, 1) || byte != 0xff)
             return fail(parser, "invalid JPEG marker sequence");
         do {
-            if (!readBytes(parser, position++, &byte, 1))
+            if (position >= end || !readBytes(parser, position++, &byte, 1))
                 return fail(parser, "truncated JPEG marker");
         } while (byte == 0xff);
         if (byte == 0x00)
@@ -289,7 +289,7 @@ static bool parseJPEGFrame(DNGParser *parser, uint32_t offset, uint32_t byteCoun
             return fail(parser, "JPEG ended before a frame header");
         if (!markerHasLength(byte))
             continue;
-        if (!readBytes(parser, position, bytes, 2))
+        if (end - position < 2 || !readBytes(parser, position, bytes, 2))
             return fail(parser, "truncated JPEG segment length");
         uint16_t length = readBE16(bytes);
         if (length < 2 || length > end - position)
@@ -484,12 +484,15 @@ static bool parseIFD(DNGParser *parser, uint32_t offset)
         uint16_t tag = decode16(parser, entry);
         uint16_t type = decode16(parser, entry + 2);
         uint32_t valueCount = decode32(parser, entry + 4);
-        if (!validateEntryPayload(parser, type, valueCount, entry + 8))
-            return false;
         DNGField *field = fieldForTag(tag, &width, &height, &bits, &compression, &photometric,
                                       &stripOffsets, &samples, &rows, &stripCounts, &planar,
                                       &tileWidth, &tileLength, &tileOffsets, &tileCounts, &subIFDs, &version);
-        if (field && !rememberField(parser, field, type, valueCount, entry + 8, tag))
+        /* Only the tags the guard reads are checked: TIFF readers skip entries of unknown type,
+         * and private or maker tags the guard never reads should not make a file unreadable. */
+        if (!field)
+            continue;
+        if (!validateEntryPayload(parser, type, valueCount, entry + 8) ||
+            !rememberField(parser, field, type, valueCount, entry + 8, tag))
             return false;
     }
 

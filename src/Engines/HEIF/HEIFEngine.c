@@ -148,14 +148,19 @@ static void *parseHEIF(CFDataRef data, bool final, IIOSourceStatus *status)
         *status = -4;
         return NULL;
     }
+    /* The primary image comes first. libheif can name a primary that is not among the top-level
+     * images (one that is also another item's thumbnail or auxiliary image), so room is kept for
+     * it besides the listed ones. */
     heif_item_id *all = calloc((size_t)top, sizeof *all);
-    s->ids = calloc((size_t)top, sizeof *s->ids);
+    s->ids = calloc((size_t)top + 1, sizeof *s->ids);
     if (!all || !s->ids) {
         free(all);
         releaseHEIFSource(s);
         return NULL;
     }
     int listed = heif_context_get_list_of_top_level_image_IDs(s->context, all, top);
+    if (listed > top)
+        listed = top;
     s->ids[s->count++] = primary;
     for (int i = 0; i < listed; i++)
         if (all[i] != primary)
@@ -351,8 +356,12 @@ static bool heifInit(IIOPluginRef plugin, size_t index, IIOPlusFormat format)
 {
     IIOPlusSource *source = sourceFor(gIIOPlusHost->pluginGetSession(plugin), format);
     HEIFSource *s = source ? source->parsed : NULL;
-    if (s && s->sequence)
-        return index < s->count && sequenceInit(plugin, source, s, index);
+    if (s && s->sequence) {
+        if (index < s->count)
+            return sequenceInit(plugin, source, s, index);
+        IIOPlusSourceRelease(source);
+        return false;
+    }
     heif_image_handle *handle = NULL;
     if (s && index < s->count) {
         pthread_mutex_lock(&source->lock);

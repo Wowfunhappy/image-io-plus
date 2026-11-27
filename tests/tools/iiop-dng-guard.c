@@ -60,7 +60,7 @@ static void entry(uint8_t *p, uint16_t tag, uint16_t type, uint32_t count, uint3
     put32(p + 8, value);
 }
 
-enum { TEST_ENTRIES = 11, TEST_JPEG_OFFSET = 8 + 2 + TEST_ENTRIES * 12 + 4 };
+enum { TEST_ENTRIES = 12, TEST_JPEG_OFFSET = 8 + 2 + TEST_ENTRIES * 12 + 4 };
 
 static size_t makeDNG(uint8_t bytes[512], uint32_t width, uint32_t height, uint16_t bits,
                       uint16_t samples, uint16_t jpegWidth, uint16_t jpegHeight, uint8_t components)
@@ -85,6 +85,7 @@ static size_t makeDNG(uint8_t bytes[512], uint32_t width, uint32_t height, uint1
     entry(p, 279, 4, 1, jpegBytes); p += 12;
     entry(p, 284, 3, 1, 1); p += 12;
     entry(p, 50706, 1, 4, 1); p += 12;
+    entry(p, 65000, 7, 4, 0); p += 12; /* a private tag the guard does not read */
     put32(p, 0);
 
     p = bytes + TEST_JPEG_OFFSET;
@@ -148,6 +149,23 @@ static int selfTest(void)
 
     size = makeDNG(bytes, 2, 2, 33, 1, 2, 2, 1);
     failures += check("oversized bit depth", false, bytes, size);
+
+    /* Unknown field types and zero counts are skipped in tags the guard does not read. */
+    size = makeDNG(bytes, 2, 2, 16, 1, 2, 2, 1);
+    put16(bytes + 10 + 11 * 12 + 2, 99);
+    failures += check("private tag of unknown type", true, bytes, size);
+    put16(bytes + 10 + 11 * 12 + 2, 7);
+    put32(bytes + 10 + 11 * 12 + 4, 0);
+    failures += check("private tag with zero count", true, bytes, size);
+
+    /* The strip ends inside a run of 0xff fill bytes; the frame header after it is outside the
+     * strip and must not be the one validated. */
+    size = makeDNG(bytes, 2, 2, 16, 1, 2, 2, 1);
+    memmove(bytes + TEST_JPEG_OFFSET + 5, bytes + TEST_JPEG_OFFSET + 2, size - TEST_JPEG_OFFSET - 2);
+    memset(bytes + TEST_JPEG_OFFSET + 2, 0xff, 3);
+    size += 3;
+    put32(bytes + 10 + 8 * 12 + 8, 5);
+    failures += check("strip ending in marker fill bytes", false, bytes, size);
     return failures ? 1 : 0;
 }
 

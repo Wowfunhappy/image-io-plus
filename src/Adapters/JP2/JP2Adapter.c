@@ -1230,8 +1230,8 @@ EXPORT int _cg_JP2CompressorProcessImage(void *handle)
     if (alphaInfo == 2 || alphaInfo == 4 || alphaInfo == 6) {
         offsets[0] = 1; offsets[1] = 2; offsets[2] = 3; offsets[3] = 0;
     }
-    if (colors == 1 && alpha)
-        offsets[1] = offsets[3];
+    if (colors == 1 && alpha && offsets[3] != 0)
+        offsets[3] = 1; /* grey with alpha last: alpha is the byte after the grey one */
 
     opj_image_cmptparm_t parameters[4];
     memset(parameters, 0, sizeof parameters);

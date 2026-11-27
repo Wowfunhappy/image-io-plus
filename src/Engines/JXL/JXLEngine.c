@@ -216,6 +216,20 @@ static bool scan(JXLSource *s)
                     inExif = exif && JxlDecoderSetBoxBuffer(d, exif, capacity) == JXL_DEC_SUCCESS;
                 }
             }
+        } else if (status == JXL_DEC_BOX_NEED_MORE_OUTPUT) {
+            /* A compressed (brob) Exif box decompresses past the compressed size the buffer was
+             * given. Grow the buffer up to the 1 MB cap; past that the Exif is dropped and libjxl
+             * skips the rest of the box, since no new buffer is set. */
+            if (inExif) {
+                size_t used = capacity - JxlDecoderReleaseBoxBuffer(d);
+                size_t next = capacity < (1u << 19) ? capacity * 2 : (1u << 20);
+                uint8_t *grown = capacity < (1u << 20) ? realloc(exif, next) : NULL;
+                if (grown) {
+                    exif = grown;
+                    capacity = next;
+                }
+                inExif = grown && JxlDecoderSetBoxBuffer(d, exif + used, capacity - used) == JXL_DEC_SUCCESS;
+            }
         } else if (status == JXL_DEC_SUCCESS) {
             if (inExif) {
                 size_t unused = JxlDecoderReleaseBoxBuffer(d);

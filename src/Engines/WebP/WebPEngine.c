@@ -186,8 +186,11 @@ static bool decodeWebP(void *context, uint8_t *pixels, size_t bytesPerRow)
     DecodeContext *c = context;
     WebPSource *s = c->source->parsed;
     pthread_mutex_lock(&c->source->lock);
-    bool ok = s->frames == 1 ? decodeStill(s, pixels, bytesPerRow)
-                             : decodeAnimationFrame(c->source, s, c->index, pixels, bytesPerRow);
+    /* An animation is composited onto its canvas even when it has one frame: that frame can be
+     * smaller than the canvas or offset within it. */
+    bool ok = s->frames == 1 && !(s->flags & ANIMATION_FLAG)
+                  ? decodeStill(s, pixels, bytesPerRow)
+                  : decodeAnimationFrame(c->source, s, c->index, pixels, bytesPerRow);
     pthread_mutex_unlock(&c->source->lock);
     return ok;
 }

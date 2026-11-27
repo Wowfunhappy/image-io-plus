@@ -214,6 +214,8 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
 * `tests/gen/icc_cve.py` writes ICC profiles and PNGs carrying the published ColorSync triggers.
 * `tests/gen/bounds_regress.py` writes regression files for the PSD layer-record and JPEG 2000
   palette bounds fixes (its header says what a fixed build reports).
+* `tests/gen/review_regress.py` writes regression files for the WebP one-frame animation, SGI
+  DIMENSION and JPEG XL compressed-Exif fixes.
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

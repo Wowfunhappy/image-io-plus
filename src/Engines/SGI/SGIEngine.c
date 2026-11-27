@@ -48,6 +48,12 @@ static void *parseSGI(CFDataRef data, bool final, IIOSourceStatus *status)
     s->width = be16(p + 6);
     s->height = be16(p + 8);
     s->channels = be16(p + 10);
+    /* DIMENSION 1 is a single row and 1 or 2 a single channel; the SGI format says YSIZE and
+     * ZSIZE are then ignored, and writers leave them 0 or stale. */
+    if (be16(p + 4) == 1)
+        s->height = 1;
+    if (be16(p + 4) <= 2)
+        s->channels = 1;
     if (!s->width || !s->height || !s->channels || s->channels > 4 ||
         s->width > IIOPLUS_MAX_DIMENSION || s->height > IIOPLUS_MAX_DIMENSION) {
         releaseSGI(s); *status = -4; return NULL;
