@@ -79,10 +79,10 @@ CVE counts are **publicly format-attributed** CVEs that are **unfixed on 10.9.5*
 
 | Format / component | Attributed CVEs (unfixed on 10.9) | Worst bug class | Known exploitation | Latest | Legit use on 10.9 | Recommendation (one-line reason) |
 |---|---|---|---|---|---|---|
-| **PICT** | **8** | Heap/OOB **write** → RCE (CVSS 7.8) | none public | 2021 | Very low (legacy clipboard/old docs) | **Disable / reroute** — most-attacked internal parser, almost nobody needs it |
-| **SGI** | **4** (+3 QuickTime/old) | Integer overflow → RCE (7.8) | none public | 2026 | Very low | **Disable / reroute** — still finding RCE bugs in 2026 |
-| **PSD** | **1** (+1 QuickTime) | Heap overflow → RCE (7.8) | none public | 2024 | Medium (Finder/QuickLook previews of .psd) | **Reroute** to a bounded composite-only reader — common enough to keep working |
-| **MPO** | **1** | OOB **read** → info-leak (3.3) | none public | 2023 | Low–medium (3D/stereo JPEGs, some cameras) | **Disable MPO multi-image** (fall back to plain JPEG) |
+| **PICT** | **8** | Heap/OOB **write** → RCE (CVSS 7.8) | none public | 2021 | Very low (legacy clipboard/old docs) | **Not changed:** 10.9 has no ImageIO PICT decoder (§2); the QuickTime route is outside ImageIO and not covered |
+| **SGI** | **4** (+3 QuickTime/old) | Integer overflow → RCE (7.8) | none public | 2026 | Very low | **M4 implemented:** bounded ImageIO reader; the QuickTime SGI route is not covered |
+| **PSD** | **1** (+1 QuickTime) | Heap overflow → RCE (7.8) | none public | 2024 | Medium (Finder/QuickLook previews of .psd) | **M4 implemented:** bounded composite/resource reader; the QuickTime PSD route is not covered |
+| **MPO** | **1** | OOB **read** → info-leak (3.3) | none public | 2023 | Low–medium (3D/stereo JPEGs, some cameras) | **M4 implemented:** bounded MP Index and JPEG-frame reader |
 | **TGA** | 0 named (in the ~123 pool) | — | — | — | Low (games/art assets) | **Reroute** to a safe decoder |
 | **ICO / CUR** | 0 named | — | — | — | High (system/web favicons, cursors) | **Keep**, candidate for a safe-decoder swap |
 | **ICNS** | 0 named | — | — | — | High (every app icon) | **Keep**, candidate for a safe-decoder swap |
@@ -116,7 +116,9 @@ CVE counts are **publicly format-attributed** CVEs that are **unfixed on 10.9.5*
 > So the CVEs in the table below do **not** apply to 10.9.5. PICT's real exposure on 10.9 is
 > QuickDraw/QuickTime PICT parsing (in 32-bit processes and `pictd`). Its known CVEs are the
 > QuickTime history listed under "History" below, all dated before Mavericks shipped (October 2013).
-> Whether each of those was fixed in 10.9 remains to be confirmed.
+> Whether each of those was fixed in 10.9 remains to be confirmed. PICT data can also carry
+> QuickTime-compressed images that reach QuickTime's unfixed 2016 FlashPix/PSD/SGI decoders; that
+> route is outside ImageIO and is not covered (`coverage-research.md` §7.1).
 
 PICT is QuickDraw opcode playback: a long list of drawing opcodes (PackBits, directBitsRect,
 polygons, comments) interpreted at parse time. It is read-only (no encoder) and is the most-attacked
@@ -155,7 +157,9 @@ SGI (`.sgi`/`.rgb`/`.bw`) RLE image reader. Has an encoder too. Rarely needed. *
 
 Plus QuickTime SGI RCEs CVE-2015-3661, 2015-3669 (ZDI-15-277, 15-292) and QuickTime SGI
 CVE-2016-4601 (El Capitan only). **[verified]** The 2026 pair shows this parser is still live attack
-surface a decade on. **Verdict: disable or reroute.**
+surface a decade on. **Implemented:** M4 replaces only ImageIO's SGI read callbacks with a
+bounds-checked raw/RLE reader for 1–4 channels at 8 or 16 bits, preserving Apple's writer.
+QuickTime's own SGI decoder (CVE-2016-4601) is outside ImageIO and not covered.
 
 ---
 
@@ -169,8 +173,13 @@ Photoshop reader (composite image + embedded thumbnail). Has an encoder. **Unfix
 
 Plus QuickTime PSD CVE-2016-4599 (El Capitan only). The PSD path also drives the in-binary
 **PSIR/8BIM** and **XMP `PSD_MetaHandler`** metadata parsers (§7), which add surface beyond the pixel
-reader. **[verified]** PSD previews are common (Finder/QuickLook of design files), so **reroute to a
-bounded composite-only reader** rather than disabling outright.
+reader. **[verified]** PSD previews are common (Finder/QuickLook of design files). **Implemented:**
+M4 installs a bounded composite/resource reader for bitmap, gray, indexed, RGB, CMYK, duotone and
+Lab PSDs at 1/8/16/32 bits, including raw/RLE/ZIP/ZIP-predicted planes, merged alpha and
+thumbnail/ICC/EXIF/IPTC/XMP resources, while preserving Apple's writer. EXIF and IPTC resource
+blocks, extracted with bounded code, are passed to ImageIO's own metadata constructors exactly as
+Apple's reader passes them, so the properties and `CGImageSourceCopyMetadataAtIndex` match.
+QuickTime's own PSD decoder (CVE-2016-4599, 2016-1769) is outside ImageIO and not covered.
 
 ---
 
@@ -185,8 +194,9 @@ libJPEG.
 | CVE-2023-42888 | ZDI-24-206 | OOB **read** → info-leak | 3.3 | macOS 14.2 / 13.6.4 / 12.7.3 |
 
 **[verified]** The MP-index/EXIF path is the ImageIO-specific risk (the JPEG frames themselves are
-the codec dylib's problem). **Verdict: disable MPO multi-image parsing** (fall back to decoding the
-first JPEG frame) or harden `ExamineMPOFile`.
+the codec dylib's problem). **Implemented:** M4 replaces `ExamineMPOFile` with a bounded MP Index
+parser, validates every referenced JPEG frame, strips the MPF APP2 marker from bounded subframes,
+and sends only those subframes through the replacement JPEG path.
 
 ---
 
@@ -331,11 +341,8 @@ plug-in into CoreGraphics. On 10.9 the JBIG2 decoder is
 | CVE-2016-1740 | ZDI-16-201 | OS X PDF parsing → RCE | none public | (El Capitan era) |
 | CVE-2020-9897 | Apple | CoreGraphics PDF → RCE | none public | 10.15.6 |
 | CVE-2021-30786 | Apple | CoreGraphics PDF → RCE/termination | none public | 11.5 |
-| CVE-2021-30790 | ZDI-21-949 | CoreGraphics JPG-in-context OOB write (RCE) | none public | 11.5 |
 | CVE-2021-30919 | ZDI-22-357 | CoreGraphics PDF OOB **write** → RCE | none public | 12.0.1 |
 | CVE-2021-30928 | ZDI-22-356 | CoreGraphics PDF OOB **read** | none public | 11.6 |
-| CVE-2024-23286 | ZDI-24-578 | CoreGraphics image parsing → RCE | none public | 14.6 |
-| CVE-2025-24210 | ZDI-25-195 | CoreGraphics image parsing OOB read | none public | 15.3 |
 | CVE-2025-31196 | ZDI-25-418 | CoreGraphics PDF OOB read | none public | 15.5 |
 | CVE-2025-31209 | ZDI-25-300 | PDF parsing OOB read | none public | 15.5 |
 | CVE-2026-112610, CVE-2026-112611 | Apple | CoreGraphics PDF memory corruption | none public | macOS 26.x |
@@ -343,6 +350,11 @@ plug-in into CoreGraphics. On 10.9 the JBIG2 decoder is
 **[verified]** The FORCEDENTRY-class JBIG2 code is present and reachable; this attack surface sits in
 CoreGraphics, outside ImageIO's codec dylibs, and is not addressed by this project. **Flag for a
 separate mitigation** (disable JBIG2 by neutering `libJBIG2.dylib`, and/or constrain the PDF path).
+
+Three entries previously mixed into this table are not publicly attributable to PDF/JBIG2:
+CVE-2021-30790 is described as CoreGraphics JPG/AppKit code that does not expose a JPEG parser on
+10.9, while CVE-2024-23286 and CVE-2025-24210 name only generic image parsing. They belong to the
+unattributed CoreGraphics/ImageIO bucket below, not the PDF count.
 
 ---
 
@@ -389,10 +401,9 @@ were not each re-verified against a second source. This supersedes the rougher ~
 - **RawCamera/DNG (CVE-2025-43300) is confirmed in-the-wild, locally present, and guarded on the
   ImageIO path.** §4.4 flagged it; this file verifies the vulnerable lossless-JPEG class in
   RawCamera 5.06 and records M2's compatibility boundary above.
-- **The §4.3 ranking otherwise holds:** PICT (8 CVEs, OOB writes) > SGI (now 4, with 2026 RCE) > PSD
-  (2024 heap overflow) > MPO (2023 OOB read) > the obsolete group. No contradiction found; SGI's
-  risk is higher than §4.3 implied because of the two 2026 CVEs, and FPX is called out as the
-  riskiest of the "no-named-CVE" group on parser-complexity grounds.
+- **M4 implements the ranked parser mitigations:** SGI, PSD and MPO reads are rerouted. The
+  QuickTime decoders reachable through 32-bit ImageIO's PICT/QTIF/FPX records and through pictd
+  are outside ImageIO and not covered.
 - **Unattributed count refined:** 170 post-2016 ImageIO CVEs, ~123 unattributed (61 RCE-class), vs
   the earlier "~120" estimate — now bulletin-parsed.
 

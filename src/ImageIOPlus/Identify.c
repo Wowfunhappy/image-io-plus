@@ -79,6 +79,24 @@ bool IIOPlusIdentifyHEIC(const uint8_t *header, size_t length)
     return IIOPlusClassifyISOBMFF(header, length) == IIOPlusISOBMFFHEIC;
 }
 
+bool IIOPlusIdentifySGI(const uint8_t *header, size_t length)
+{
+    return length >= 6 && header[0] == 1 && header[1] == 0xda && header[2] <= 1 &&
+           (header[3] == 1 || header[3] == 2) && header[4] == 0 &&
+           header[5] >= 1 && header[5] <= 3;
+}
+
+bool IIOPlusIdentifyPSD(const uint8_t *header, size_t length)
+{
+    return length >= 6 && memcmp(header, "8BPS", 4) == 0 && header[4] == 0 && header[5] == 1;
+}
+
+/* As Apple's MPO identify: a JPEG starting with an APPn segment. */
+bool IIOPlusIdentifyMPO(const uint8_t *header, size_t length)
+{
+    return length >= 4 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff && (header[3] & 0xf0) == 0xe0;
+}
+
 bool IIOPlusIdentifyHEIF(const uint8_t *header, size_t length)
 {
     return IIOPlusClassifyISOBMFF(header, length) == IIOPlusISOBMFFHEIF;

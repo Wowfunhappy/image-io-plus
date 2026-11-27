@@ -4,6 +4,7 @@
 #define IIOPLUS_ENGINE_SUPPORT_H
 
 #include "../../ImageIOPlus/IIOPlusInternal.h"
+#include "../../Common/ICCProfile.h"
 
 #include <pthread.h>
 
@@ -76,6 +77,9 @@ CGImageRef IIOPlusCreateLazyImage(const IIOPlusImageDescription *description);
 /* Hands `image` to ImageIO as plug-in image `plugin`: records its geometry (which ImageIO requires
  * before it returns any image) and the image itself. */
 bool IIOPlusPluginSetImage(IIOPluginRef plugin, CGImageRef image);
+/* As IIOPlusPluginSetImage, reporting `reported` (which may be NULL) to ImageIO as the image's colour
+ * space: ImageIO derives kCGImagePropertyProfileName from it. */
+bool IIOPlusPluginSetImageWithSpace(IIOPluginRef plugin, CGImageRef image, CGColorSpaceRef reported);
 
 /* ---- properties ------------------------------------------------------------------------------ */
 
@@ -121,6 +125,9 @@ void IIOPlusApplyTransform(const IIOPlusTransform *t, const uint8_t *src, size_t
 
 /* A colour space from an embedded ICC profile, or NULL when the profile is unusable. */
 CGColorSpaceRef IIOPlusColorSpaceFromICC(const uint8_t *profile, size_t length, bool gray);
+/* Model-specific form used by formats such as PSD that can embed CMYK or Lab profiles. */
+CGColorSpaceRef IIOPlusColorSpaceFromICCModel(const uint8_t *profile, size_t length,
+                                              IIOPlusICCColorSpace model);
 /* A colour space from ITU-T H.273 code points (primaries, transfer characteristics); sRGB or
  * generic gray when the combination is unspecified or unsupported. */
 CGColorSpaceRef IIOPlusColorSpaceFromCICP(int primaries, int transfer, bool gray);

@@ -61,6 +61,9 @@ static const char *const kEngineLibrary[IIOPlusFormatCount] = {
     [IIOPlusFormatJXL] = "libJXL.dylib",
     [IIOPlusFormatHEIF] = "libHEIF.dylib",
     [IIOPlusFormatHEIC] = "libHEIF.dylib",
+    [IIOPlusFormatSGI] = "libSGI.dylib",
+    [IIOPlusFormatMPO] = "libMPO.dylib",
+    [IIOPlusFormatPSD] = "libPSD.dylib",
 };
 
 static const IIOPlusFormatCallbacks *gCallbacks[IIOPlusFormatCount];
@@ -110,9 +113,16 @@ static const IIOPlusFormatCallbacks *callbacksFor(IIOPlusFormat format)
     static bool name##Init(IIOPluginRef plugin, size_t index, void *context)                            \
     {                                                                                                   \
         const IIOPlusFormatCallbacks *callbacks = callbacksFor(format);                                 \
+        if (callbacks && callbacks->initWithOptions)                                                    \
+            return callbacks->initWithOptions(plugin, index, context);                                  \
         return callbacks && callbacks->init && callbacks->init(plugin, index);                          \
     }                                                                                                   \
-    static bool name##Write(IIOWriteSessionRef session, CFDictionaryRef properties, CFArrayRef images,  \
+    static __attribute__((unused)) bool name##Thumbnail(IIOPluginRef plugin, size_t index, void *context) \
+    {                                                                                                   \
+        const IIOPlusFormatCallbacks *callbacks = callbacksFor(format);                                 \
+        return callbacks && callbacks->initThumbnail && callbacks->initThumbnail(plugin, index);        \
+    }                                                                                                   \
+    static __attribute__((unused)) bool name##Write(IIOWriteSessionRef session, CFDictionaryRef properties, CFArrayRef images, \
                             CFArrayRef imageProperties)                                                 \
     {                                                                                                   \
         const IIOPlusFormatCallbacks *callbacks = callbacksFor(format);                                 \
@@ -124,6 +134,9 @@ DEFINE_TRAMPOLINES(avif, IIOPlusFormatAVIF)
 DEFINE_TRAMPOLINES(jxl, IIOPlusFormatJXL)
 DEFINE_TRAMPOLINES(heif, IIOPlusFormatHEIF)
 DEFINE_TRAMPOLINES(heic, IIOPlusFormatHEIC)
+DEFINE_TRAMPOLINES(sgi, IIOPlusFormatSGI)
+DEFINE_TRAMPOLINES(mpo, IIOPlusFormatMPO)
+DEFINE_TRAMPOLINES(psd, IIOPlusFormatPSD)
 
 /* ---- records ---------------------------------------------------------------------------------- */
 
@@ -153,6 +166,60 @@ static IIOPluginInfo gRecords[] = {
            kCanRGB | kCanGray | kCan8BPS | kCan16BPS | kCanOrientation | kCanICC | kCanAlpha),
 };
 #define kRecordCount (sizeof gRecords / sizeof gRecords[0])
+
+typedef struct Replacement {
+    CFStringRef type;
+    IIOPlusFormat format;
+    bool (*identify)(const uint8_t *, size_t);
+    void (*addSourceProperties)(IIOReadSessionRef, IIOImageSourceRef, IIOSourceStatus *);
+    size_t (*imageCount)(IIOReadSessionRef, IIOSourceStatus *);
+    bool (*init)(IIOPluginRef, size_t, void *);
+    size_t headerSize;
+    IIOPluginInfo record;
+    bool installed;
+} Replacement;
+
+static Replacement gReplacements[] = {
+    { CFSTR("com.sgi.sgi-image"), IIOPlusFormatSGI, IIOPlusIdentifySGI,
+      sgiAddSourceProperties, sgiImageCount, sgiInit, 10 },
+    { CFSTR("public.mpo-image"), IIOPlusFormatMPO, IIOPlusIdentifyMPO,
+      mpoAddSourceProperties, mpoImageCount, mpoInit, 4 },
+    { CFSTR("com.adobe.photoshop-image"), IIOPlusFormatPSD, IIOPlusIdentifyPSD,
+      psdAddSourceProperties, psdImageCount, psdInit, 10 },
+};
+
+static void replaceReadRecords(void)
+{
+    size_t count = *gImageIO.pluginCount;
+    IIOPluginInfo **list = *gImageIO.pluginList;
+    for (size_t r = 0; r < sizeof gReplacements / sizeof gReplacements[0]; r++) {
+        Replacement *replacement = &gReplacements[r];
+        if (replacement->installed)
+            continue;
+        for (size_t i = 0; i < count; i++) {
+            IIOPluginInfo *original = list[i];
+            if (!original || !original->typeIdentifier || !*original->typeIdentifier ||
+                !CFEqual(*original->typeIdentifier, replacement->type))
+                continue;
+            replacement->record = *original;
+            replacement->record.headerSize = replacement->headerSize;
+            replacement->record.identify = replacement->identify;
+            replacement->record.addSourceProperties = replacement->addSourceProperties;
+            replacement->record.imageCount = replacement->imageCount;
+            replacement->record.init = replacement->init;
+            replacement->record.initThumbnail = NULL;
+            if (replacement->format == IIOPlusFormatPSD)
+                replacement->record.initThumbnail = (void *)psdThumbnail;
+            list[i] = &replacement->record;
+            replacement->installed = true;
+            if (getenv("IIOPLUS_DEBUG"))
+                IIOPlusLog("installed replacement read record at index %zu", i);
+            break;
+        }
+        if (!replacement->installed)
+            IIOPlusLog("one of ImageIO's replacement read records was not found");
+    }
+}
 
 /* ---- registration ----------------------------------------------------------------------------- */
 
@@ -252,6 +319,7 @@ static void buildPluginListWithRecords(void)
     }
     if (!originalRecordsValid())
         return;
+    replaceReadRecords();
     gRegistered = appendRecords();
 }
 
@@ -365,8 +433,10 @@ __attribute__((constructor)) static void IIOPlusRegister(void)
     /* ImageIO's once ran before this initializer. Appending is safe both before the RAW phase
      * (rawPluginsInfo moves the records) and after it (the splice has already happened). */
     OSSpinLockLock(gImageIO.pluginLock);
-    if (*gImageIO.pluginCount >= kImageIOOriginalPluginCount && originalRecordsValid())
+    if (*gImageIO.pluginCount >= kImageIOOriginalPluginCount && originalRecordsValid()) {
+        replaceReadRecords();
         gRegistered = appendRecords();
+    }
     OSSpinLockUnlock(gImageIO.pluginLock);
 }
 

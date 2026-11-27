@@ -240,7 +240,7 @@ The July 2016 QuickTime rows are QuickTime image importers. On 10.9, FlashPix, S
 
 | CVE | Bug | Format | First fix | Source |
 |---|---|---|---|---|
-| CVE-2016-4631 | Heap overflow, tiled TIFF (Talos). **Mavericks was affected and not fixed.** | TIFF | 10.11.6 (El Capitan only) | https://talosintelligence.com/vulnerability_reports/TALOS-2016-0171 , https://support.apple.com/en-me/103526 |
+| CVE-2016-4631 | Heap overflow in 10.11's tiled-TIFF glue. **The reported mechanism does not match ImageIO-1052:** Mavericks allocates `TIFFTileSize()`, rejects oversized tile geometry, and copies clamped rows. | TIFF | 10.11.6 (El Capitan only) | https://talosintelligence.com/vulnerability_reports/TALOS-2016-0171 , https://support.apple.com/en-me/103526 |
 | CVE-2016-3619 | libtiff OOB read | TIFF | 10.12.4 | https://support.apple.com/en-us/HT207615 |
 | CVE-2020-9876 | OOB write | TIFF (ZDI title; Apple's text says PDF) | 10.15.6 | https://www.zerodayinitiative.com/advisories/ZDI-20-1183/ |
 | CVE-2021-30662 | OOB write (ZDI 0-day) | TIFF (ZDI CVE mapping **[uncertain]**) | 2021 | https://www.zerodayinitiative.com/advisories/ZDI-21-891/ |
@@ -311,7 +311,7 @@ Sources: the Apple security releases index https://support.apple.com/en-us/10010
 | BMP | 0 since 2016. CVE-2016-4637 *was* fixed for 10.9. | ImageIO / CoreGraphics | No |
 | ICO/CUR, TGA, ICNS, XBM, QTIF, PNTG, FPX | 0 with a named format. Any of them may be among the ~120 unspecified CVEs. FPX had 4 QuickTime FlashPix bugs in 2016, all El Capitan-only. | ImageIO binary | No |
 | OpenEXR | 13 Apple + ~20 upstream on 1.7.0 code | libOpenEXR + ImageIO glue | Mostly yes; the glue stays |
-| TIFF | 9 + CVE-2016-4631 | libTIFF + ImageIO glue and EXIF (`TIFF_Manager`) | Mostly yes |
+| TIFF | 9 named upstream/glue items; the public CVE-2016-4631 mechanism is absent from 1052 | libTIFF + ImageIO glue and EXIF (`TIFF_Manager`) | Mostly yes |
 | JPEG | ~8 across CoreGraphics, Core Image, AppleJPEG and AppleVPA (attribution to 10.9 binaries **[uncertain]**) | libJPEG + ImageIO glue and EXIF/MPO | Partly |
 | JP2 | 3 | libJP2 + ImageIO glue; also PDF JPXDecode | Mostly yes |
 | PNG / GIF | 1 / 1 (GIF **[uncertain]**) | libPng / libGIF | Yes |

@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define IIOPLUS_INTERFACE_VERSION 1
+#define IIOPLUS_INTERFACE_VERSION 3
 
 /* Resource limits every engine enforces before allocating. ImageIO itself rejects geometry beyond
  * 1,000,000 pixels per side and 80,000,000 bytes per row. */
@@ -59,6 +59,7 @@ typedef struct IIOPlusHost {
     /* Exported by ImageIO (the RawCamera.bundle plug-in API). */
     CFDictionaryRef (*pluginGetOptions)(IIOPluginRef);
     CFMutableDictionaryRef (*pluginGetProperties)(IIOPluginRef);
+    CGMutableImageMetadataRef (*pluginGetMetadata)(IIOPluginRef);
     IIOReadSessionRef (*pluginGetSession)(IIOPluginRef);
     void (*pluginSetImage)(IIOPluginRef, CGImageRef);
     size_t (*readSessionGetSize)(IIOReadSessionRef);
@@ -70,12 +71,27 @@ typedef struct IIOPlusHost {
     void *(*readGetInfo)(void *readRef);
     void (*readSetInfo)(void *readRef, void *info, void (*release)(void *info));
     void (*pluginSetGeometry)(IIOPluginRef, void *infoWithHeader, IIOGeometry geometry);
+    CGImageMetadataRef (*metadataCreateFromProperties)(CFDictionaryRef);
+    void (*metadataMerge)(CGMutableImageMetadataRef, CGImageMetadataRef, CFDictionaryRef options);
     void (*sourceAddProperty)(IIOImageSourceRef, CFStringRef subDictionary, CFStringRef key, CFTypeRef value);
     CGImageRef (*pixelDataProviderGetSourceImage)(IIOPixelDataProviderRef);
     size_t (*writeSessionPutBytes)(IIOWriteSessionRef, const void *bytes, size_t count);
 
     /* Diagnostics: routed to the ImageIOPlus log (see IIOPlusLog). */
     void (*log)(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
+    /* ImageIO's JPEG reader for a JPEG embedded at `offset` (`size` bytes) in the session, as
+     * Apple's MPO reader calls it: (plugin, index, offset, size, options != NULL, options,
+     * 'MPO ', NULL). */
+    bool (*pluginInitJPEGAtOffset)(IIOPluginRef, size_t index, size_t offset, uint32_t size, int hasOptions,
+                                   void *options, uint32_t caller, void *reserved);
+
+    /* ImageIO's metadata constructors, as its PSD reader calls them on embedded blocks: XMP packet,
+     * EXIF (TIFF-structured) block with flagsFromImageSourceOptions(options), IPTC block. */
+    CGImageMetadataRef (*metadataFromXMPBuffer)(const void *buffer, uint32_t size);
+    CGImageMetadataRef (*metadataFromExifBuffer)(const void *buffer, uint32_t size, uint32_t flags);
+    CGImageMetadataRef (*metadataFromIPTCBuffer)(const void *buffer, uint32_t size);
+    uint32_t (*flagsFromImageSourceOptions)(CFDictionaryRef options);
 } IIOPlusHost;
 
 /* One format's callbacks, in ImageIO's own calling conventions. */
@@ -83,6 +99,10 @@ typedef struct IIOPlusFormatCallbacks {
     size_t (*imageCount)(IIOReadSessionRef, IIOSourceStatus *);
     void (*addSourceProperties)(IIOReadSessionRef, IIOImageSourceRef, IIOSourceStatus *);
     bool (*init)(IIOPluginRef, size_t index);
+    bool (*initThumbnail)(IIOPluginRef, size_t index);
+    /* Optional: Init with the options argument ImageIO passes as its third parameter (used in
+     * place of `init` when set). */
+    bool (*initWithOptions)(IIOPluginRef, size_t index, void *options);
     bool (*write)(IIOWriteSessionRef, CFDictionaryRef destinationProperties, CFArrayRef images, CFArrayRef imageProperties);
 } IIOPlusFormatCallbacks;
 
@@ -92,6 +112,9 @@ typedef enum IIOPlusFormat {
     IIOPlusFormatJXL,
     IIOPlusFormatHEIF,
     IIOPlusFormatHEIC,
+    IIOPlusFormatSGI,
+    IIOPlusFormatMPO,
+    IIOPlusFormatPSD,
     IIOPlusFormatCount
 } IIOPlusFormat;
 

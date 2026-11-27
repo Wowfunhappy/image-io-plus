@@ -149,11 +149,12 @@ static const void *lazyGetBytePointer(void *info)
         image->attempted = true;
         size_t bytes = image->description.bytesPerRow * image->description.height;
         image->pixels = calloc(1, bytes);
+        /* A failed decode leaves zeros (transparent, or black). The buffer is never withdrawn:
+         * when a direct provider returns NULL, CoreGraphics hands the caller whatever memory it
+         * allocated, i.e. uninitialised heap. */
         if (image->pixels && !image->description.decode(image->description.context, image->pixels,
-                                                        image->description.bytesPerRow)) {
-            free(image->pixels);
-            image->pixels = NULL;
-        }
+                                                        image->description.bytesPerRow))
+            memset(image->pixels, 0, bytes);
         if (image->description.releaseContext)
             image->description.releaseContext(image->description.context);
         image->description.context = NULL;
@@ -175,6 +176,26 @@ static void lazyReleaseInfo(void *info)
     free(image->pixels);
     pthread_mutex_destroy(&image->lock);
     free(image);
+}
+
+/* As ImageIO's own readers: the rendering intent in the colour space's ICC profile header, and
+ * perceptual when there is no profile. */
+static CGColorRenderingIntent renderingIntentFor(CGColorSpaceRef space)
+{
+    CFDataRef profile = space ? CGColorSpaceCopyICCProfile(space) : NULL;
+    CGColorRenderingIntent intent = kCGRenderingIntentPerceptual;
+    if (profile && CFDataGetLength(profile) >= 68) {
+        const uint8_t *p = CFDataGetBytePtr(profile);
+        switch ((uint32_t)p[64] << 24 | (uint32_t)p[65] << 16 | (uint32_t)p[66] << 8 | p[67]) {
+        case 1: intent = kCGRenderingIntentRelativeColorimetric; break;
+        case 2: intent = kCGRenderingIntentSaturation; break;
+        case 3: intent = kCGRenderingIntentAbsoluteColorimetric; break;
+        default: break;
+        }
+    }
+    if (profile)
+        CFRelease(profile);
+    return intent;
 }
 
 CGImageRef IIOPlusCreateLazyImage(const IIOPlusImageDescription *description)
@@ -205,7 +226,7 @@ CGImageRef IIOPlusCreateLazyImage(const IIOPlusImageDescription *description)
     }
     result = CGImageCreate(description->width, description->height, description->bitsPerComponent,
                            description->bitsPerPixel, description->bytesPerRow, description->colorSpace,
-                           description->bitmapInfo, provider, NULL, true, kCGRenderingIntentDefault);
+                           description->bitmapInfo, provider, NULL, true, renderingIntentFor(description->colorSpace));
     CGDataProviderRelease(provider); /* the image owns it; releaseInfo runs when it goes */
     return result;
 fail:
@@ -492,7 +513,26 @@ void IIOPlusApplyTransform(const IIOPlusTransform *t, const uint8_t *src, size_t
 
 /* ---- handing images to ImageIO ---------------------------------------------------------------- */
 
+/* ImageIO's colour-model code for the geometry (it becomes kCGImagePropertyColorModel). */
+static uint32_t geometryColorModel(CGColorSpaceRef space)
+{
+    CGColorSpaceModel model = space ? CGColorSpaceGetModel(space) : kCGColorSpaceModelRGB;
+    if (model == kCGColorSpaceModelIndexed && CGColorSpaceGetBaseColorSpace(space))
+        model = CGColorSpaceGetModel(CGColorSpaceGetBaseColorSpace(space));
+    switch (model) {
+    case kCGColorSpaceModelMonochrome: return 0x47524159u; /* 'GRAY' */
+    case kCGColorSpaceModelCMYK: return 0x434d594bu;       /* 'CMYK' */
+    case kCGColorSpaceModelLab: return 0x4c616220u;        /* 'Lab ' */
+    default: return 0x52474220u;                           /* 'RGB ' */
+    }
+}
+
 bool IIOPlusPluginSetImage(IIOPluginRef plugin, CGImageRef image)
+{
+    return IIOPlusPluginSetImageWithSpace(plugin, image, image ? CGImageGetColorSpace(image) : NULL);
+}
+
+bool IIOPlusPluginSetImageWithSpace(IIOPluginRef plugin, CGImageRef image, CGColorSpaceRef reported)
 {
     if (!plugin || !image)
         return false;
@@ -504,9 +544,8 @@ bool IIOPlusPluginSetImage(IIOPluginRef plugin, CGImageRef image)
         .bitsPerComponent = CGImageGetBitsPerComponent(image),
         .bitsPerPixel = CGImageGetBitsPerPixel(image),
         .bytesPerRow = CGImageGetBytesPerRow(image),
-        .colorModel = space && CGColorSpaceGetModel(space) == kCGColorSpaceModelMonochrome ? 0x47524159u /* 'GRAY' */
-                                                                                           : 0x52474220u /* 'RGB ' */,
-        .colorSpace = space,
+        .colorModel = geometryColorModel(space),
+        .colorSpace = reported,
         .alphaInfo = CGImageGetAlphaInfo(image),
         .isFloat = (info & kCGBitmapFloatComponents) != 0,
         .isLittleEndian = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder16Little ||

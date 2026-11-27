@@ -142,14 +142,19 @@ static const TagKey kExifTags[] = {
     { 0x9004, &kCGImagePropertyExifDateTimeDigitized }, { 0x9201, &kCGImagePropertyExifShutterSpeedValue },
     { 0x9202, &kCGImagePropertyExifApertureValue }, { 0x9203, &kCGImagePropertyExifBrightnessValue },
     { 0x9204, &kCGImagePropertyExifExposureBiasValue }, { 0x9205, &kCGImagePropertyExifMaxApertureValue },
+    { 0x9206, &kCGImagePropertyExifSubjectDistance },
     { 0x9207, &kCGImagePropertyExifMeteringMode }, { 0x9208, &kCGImagePropertyExifLightSource },
     { 0x9209, &kCGImagePropertyExifFlash }, { 0x920a, &kCGImagePropertyExifFocalLength },
     { 0x9290, &kCGImagePropertyExifSubsecTime }, { 0x9291, &kCGImagePropertyExifSubsecTimeOrginal },
     { 0x9292, &kCGImagePropertyExifSubsecTimeDigitized }, { 0xa001, &kCGImagePropertyExifColorSpace },
     { 0xa002, &kCGImagePropertyExifPixelXDimension }, { 0xa003, &kCGImagePropertyExifPixelYDimension },
-    { 0xa402, &kCGImagePropertyExifExposureMode }, { 0xa403, &kCGImagePropertyExifWhiteBalance },
+    { 0xa217, &kCGImagePropertyExifSensingMethod }, { 0xa301, &kCGImagePropertyExifSceneType },
+    { 0xa401, &kCGImagePropertyExifCustomRendered }, { 0xa402, &kCGImagePropertyExifExposureMode },
+    { 0xa403, &kCGImagePropertyExifWhiteBalance },
     { 0xa404, &kCGImagePropertyExifDigitalZoomRatio }, { 0xa405, &kCGImagePropertyExifFocalLenIn35mmFilm },
-    { 0xa406, &kCGImagePropertyExifSceneCaptureType }, { 0xa431, &kCGImagePropertyExifBodySerialNumber },
+    { 0xa406, &kCGImagePropertyExifSceneCaptureType }, { 0xa408, &kCGImagePropertyExifContrast },
+    { 0xa409, &kCGImagePropertyExifSaturation }, { 0xa40a, &kCGImagePropertyExifSharpness },
+    { 0xa40c, &kCGImagePropertyExifSubjectDistRange }, { 0xa431, &kCGImagePropertyExifBodySerialNumber },
     { 0xa432, &kCGImagePropertyExifLensSpecification, true }, { 0xa433, &kCGImagePropertyExifLensMake },
     { 0xa434, &kCGImagePropertyExifLensModel },
 };
@@ -194,8 +199,8 @@ static void readIFD(const Reader *r, size_t offset, const TagKey *tags, size_t t
         if (gps && e.tag == 0x0007 && e.type == kRational && e.count == 3) {
             double h, m, s;
             if (numberAt(r, &e, 0, &h) && numberAt(r, &e, 1, &m) && numberAt(r, &e, 2, &s)) {
-                CFStringRef t = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%02d:%02d:%05.2f"),
-                                                         (int)h, (int)m, s);
+                CFStringRef t = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%02d:%02d:%02d"),
+                                                         (int)h, (int)m, (int)s);
                 if (t) { CFDictionarySetValue(dictionary, kCGImagePropertyGPSTimeStamp, t); CFRelease(t); }
             }
             continue;
@@ -241,6 +246,15 @@ static void addDictionary(CFMutableDictionaryRef properties, CFStringRef key, CF
     CFRelease(dictionary);
 }
 
+static CFMutableDictionaryRef mutableSubdictionary(CFDictionaryRef properties, CFStringRef key)
+{
+    CFTypeRef current = CFDictionaryGetValue(properties, key);
+    if (current && CFGetTypeID(current) == CFDictionaryGetTypeID())
+        return CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, (CFDictionaryRef)current);
+    return CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+}
+
 void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *exif, size_t length,
                               bool includeOrientation)
 {
@@ -248,12 +262,11 @@ void IIOPlusAddExifProperties(CFMutableDictionaryRef properties, const uint8_t *
     uint32_t ifd0, exifIFD = 0, gpsIFD = 0;
     if (!properties || !openReader(exif, length, &r, &ifd0))
         return;
-    CFMutableDictionaryRef tiff = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                            &kCFTypeDictionaryValueCallBacks);
-    CFMutableDictionaryRef exifDictionary = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                                      &kCFTypeDictionaryValueCallBacks);
-    CFMutableDictionaryRef gps = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                                           &kCFTypeDictionaryValueCallBacks);
+    /* PSD can carry independent Exif 1 (1058) and Exif 3 (1059) resources. Preserve keys already
+     * decoded from an earlier resource rather than replacing each legacy subdictionary wholesale. */
+    CFMutableDictionaryRef tiff = mutableSubdictionary(properties, kCGImagePropertyTIFFDictionary);
+    CFMutableDictionaryRef exifDictionary = mutableSubdictionary(properties, kCGImagePropertyExifDictionary);
+    CFMutableDictionaryRef gps = mutableSubdictionary(properties, kCGImagePropertyGPSDictionary);
     if (!tiff || !exifDictionary || !gps) {
         if (tiff) CFRelease(tiff);
         if (exifDictionary) CFRelease(exifDictionary);

@@ -7,7 +7,8 @@ ImageIO Plus does two things for OS X Mavericks (10.9.2 to 10.9.5):
 * **It replaces ImageIO's old codec libraries**, which stopped receiving security fixes in 2016,
   with current, maintained versions.
 
-Everything is universal (i386 and x86_64).
+Everything is universal (i386 and x86_64), and every change is a file inside ImageIO's own
+folder, apart from the type declarations and the Spotlight importer.
 
 Installing it means placing files in `/System`. [docs/INSTALL.md](docs/INSTALL.md) lists the
 payload, the pre- and post-install steps, and how to uninstall.
@@ -31,6 +32,23 @@ Each format is readable and writable by every application that uses ImageIO:
   output.
 * Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
   images. A Spotlight importer supplies their dimensions, camera details and location.
+
+## Hardened built-in formats
+
+ImageIO's own SGI, Photoshop and MPO readers had publicly known vulnerabilities (CVE-2026-20675,
+CVE-2024-40777, CVE-2023-42888), so ImageIO Plus replaces their read side. Apple's SGI and PSD
+writers are unchanged.
+
+* **SGI:** raw and RLE planes, 1–4 channels, 8 and 16 bits.
+* **Photoshop:** the merged composite in bitmap, greyscale, indexed, RGB, CMYK, duotone and Lab
+  modes at 1/8/16/32 bits (raw, RLE, ZIP), merged transparency, embedded thumbnails and layer
+  names. The EXIF, IPTC and XMP blocks are extracted with bounded code and handed to ImageIO's own
+  metadata constructors, as Apple's reader did.
+* **MPO:** the multi-picture index is read with bounded code; each frame then goes to ImageIO's JPEG
+  reader at its offset, as Apple's reader did. A damaged index leaves the primary image readable.
+
+Their output was compared with Apple's on Pillow's and psd-tools' test files: pixels, pixel layout,
+colour space, properties and metadata match, except where noted under "Known differences".
 
 ## Replaced libraries
 
@@ -90,24 +108,38 @@ ABIs are in [docs/abi/](docs/abi/).
   must agree with the TIFF sample count, and the component combination used by CVE-2025-43300 is
   rejected before RawCamera's decoder runs. Other camera RAW formats are passed through unchanged.
 * **ICC rebuilding.** ImageIO's three ICC-construction imports are guarded. Embedded profiles are
-  parsed with bounded 64-bit arithmetic and rebuilt into compact profiles before ColorSync sees
-  them; malformed profiles become the standard RGB, gray, or CMYK space. Matrix/TRC curves are
-  regenerated, and LUT, named-color, and colorant tables are admitted only after their complete
-  nested layout has been validated.
+  parsed with bounded 64-bit arithmetic and rebuilt before ColorSync sees them; malformed profiles
+  become the standard RGB, grey or CMYK space. Curves are regenerated with their exact parameters,
+  LUT, named-colour and colorant tables are admitted only after their complete nested layout has
+  been validated, and the profile keeps its name. The system's own standard profiles (sRGB, Adobe
+  RGB, the Generic ones) pass through unchanged when byte-identical. The published ColorSync
+  triggers (CVE-2021-30942, CVE-2021-30917) are refused; `tests/gen/icc_cve.py` builds them.
+* **JPEG glue clamp.** JPEG row and RGBA image products must fit signed 31-bit arithmetic before
+  ImageIO's legacy row-offset code can run.
 * **No fall-through to the old code.** A file the new library rejects is rejected; nothing
   retries it with Apple's original decoder.
 * **Fuzzing.** 2,400 mutated files covering every format (4,800 decodes) went through
   ImageIO with thumbnails and crops on both architectures, with no crash and no hang. 3,000 more
-  mutated JPEG 2000 files were run directly against libJP2. See "Testing" below.
+  mutated JPEG 2000 files were run directly against libJP2. Final targeted passes added 600 JPEG
+  and 600 SGI/MPO/PSD mutations (2,400 architecture-specific decodes), plus 200 mutations of real
+  metadata-rich PSDs (400 decodes), without a crash or hang. See "Testing" below.
 
 **What this does not fix.** Some image parsers live inside the ImageIO binary itself, and
 replacing codec libraries cannot change them:
 
-* **ImageIO's own parsers:** PICT, SGI, PSD, MPO, TGA, and the EXIF/IPTC/XMP metadata parsers.
+* **Other ImageIO parsers:** TGA, ICNS, ICO/CUR, BMP, XBM, PNTG, and the shared EXIF/IPTC/XMP
+  metadata parsers. No post-Mavericks public CVE is attributed to these specific readers.
 * **RawCamera outside ImageIO:** direct Core Image callers such as `CIRAWFilter` do not pass through
   the DNG gate. This preserves Aperture's RAW-editing path; files opened through ImageIO (Finder,
   QuickLook, Preview, Mail and similar clients) are guarded.
 * **CoreGraphics:** the PDF parser and JBIG2.
+* **QuickTime 7's still-image decoders** (FlashPix, Photoshop, SGI; ten CVEs fixed only for El
+  Capitan in 2016). On Mavericks they are reached when a 32-bit app opens PICT, QuickTime-image or
+  FlashPix files through ImageIO, and when `pictd` (which renders PICT for 64-bit apps) meets a PICT
+  carrying QuickTime-compressed data. Closing these needs either disabling those formats for 32-bit
+  apps or changing behaviour outside ImageIO; see `docs/cve/coverage-research.md` §7.1.
+* **`sips --verify` / `--repair`** on an attacker-supplied ICC profile (CVE-2024-44236 and related
+  CVEs): sips's own profile checker, a command-line operation.
 
 These are ranked in [docs/cve/jp2-exr-imageio.md](docs/cve/jp2-exr-imageio.md) §4.3–4.4.
 
@@ -122,6 +154,17 @@ These are ranked in [docs/cve/jp2-exr-imageio.md](docs/cve/jp2-exr-imageio.md) �
   * A truncated codestream shows what it contains instead of failing.
   * Written files record resolution correctly; Apple's wrote dots per inch as pixels per metre.
 * **JPEG:** pixels differ by a few levels from Apple's, because Apple's IDCT was an approximation.
+* **Photoshop:**
+  * 1-bit (bitmap mode) files show black and white; Apple's reader showed mid-grey and black.
+  * Semi-transparent pixels can differ by 1–2 levels when drawn (premultiplication rounding).
+  * Files whose structure is impossible (sections larger than the file) are rejected.
+* **SGI:** 16-bit RLE files decode correctly; Apple's reader produced streaks in some
+  (`tv16.sgi` in Pillow's tests). Malformed files that Apple's reader "decoded" into garbage are
+  rejected.
+* **MPO:** frames the index places outside the file are left out (Apple's reader crashed on one
+  such file), and a damaged index leaves the primary image readable.
+* **ICC profiles:** apart from byte-identical system profiles, an embedded profile is handed to
+  ColorSync rebuilt. Its name, colour transform and rendering are the same; unused tags are dropped.
 
 ## Compatibility testing
 
@@ -148,9 +191,9 @@ deps/build_deps.sh         # the third-party libraries, static, both architectur
 ./build.sh                 # everything into build/stage/, plus build/licenses/ and build/SHA256SUMS
 ```
 
-`./build.sh NAME…` rebuilds single components: `ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG
-Radiance OpenEXR JP2 Types Importer Licenses`. Every build checks each replacement's exports
-against the original's.
+`./build.sh NAME…` rebuilds single components: `ImageIOPlus WebP AVIF JXL HEIF SGI MPO PSD JPEG
+TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses`. Every build checks each replacement's
+exports against the original's.
 
 Changes to third-party sources are patch files under `deps/patches/` and
 `toolchain/patches/`, each beginning with a header that explains it. `scripts/check-patches.sh`
@@ -167,6 +210,8 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
   RawCamera. Its deterministic mutation mode exercises the bounded parser directly.
 * `iiop-icc` validates and reconstructs a profile corpus, checks the rebuilt output with both
   ColorSync and CoreGraphics, and has generated structural and deterministic mutation tests.
+* `iiop-format-fixtures` generates SGI, MPO, PSD and oversized-dimension JPEG regressions.
+* `tests/gen/icc_cve.py` writes ICC profiles and PNGs carrying the published ColorSync triggers.
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

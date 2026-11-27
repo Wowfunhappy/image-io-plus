@@ -2,10 +2,15 @@
  * ICC profiles are attacker-controlled programs for ColorSync's CMM. This file accepts the ICC
  * structures ImageIO needs, validates their nested lengths with 64-bit arithmetic, and emits a
  * new compact profile. Matrix/TRC curves are reconstructed; LUT tags are copied only after their
- * complete internal layout has been checked. Metadata and unknown/private tags are discarded.
+ * complete internal layout has been checked. The description and copyright are re-emitted as new
+ * text tags carrying the original text, so the profile keeps its name; other metadata and
+ * unknown/private tags are discarded. Header fields that are plain values (preferred CMM, date,
+ * flags, rendering intent, creator and so on) are carried over.
  */
 #include "ICCProfile.h"
 
+#include <ApplicationServices/ApplicationServices.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -34,6 +39,7 @@ typedef struct InputTag {
 typedef struct OutputTag {
     uint32_t signature;
     CFDataRef payload;
+    uint32_t sourceOffset, sourceSize; /* where it came from; tags sharing a source stay shared */
 } OutputTag;
 
 static bool fail(Profile *p, const char *format, ...)
@@ -58,7 +64,6 @@ static void put32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
 }
-static void putS15(uint8_t *p, double v) { put32(p, (uint32_t)(int32_t)lround(v * 65536.0)); }
 static size_t align4(size_t v) { return (v + 3) & ~(size_t)3; }
 
 static bool add64(uint64_t a, uint64_t b, uint64_t *r) { return !__builtin_add_overflow(a, b, r); }
@@ -341,39 +346,125 @@ static CFDataRef cleanCurve(Profile *p, const uint8_t *data, size_t size)
         free(output);
         return result;
     }
-    size_t outputSize = 12 + ICC_MAX_CURVE_POINTS * 2;
-    uint8_t *output = calloc(1, outputSize);
-    if (!output)
-        return NULL;
-    memcpy(output, "curv", 4);
-    put32(output + 8, ICC_MAX_CURVE_POINTS);
-    for (unsigned i = 0; i < ICC_MAX_CURVE_POINTS; i++) {
+    /* A parametric curve is re-emitted with the same function and parameters (exactly the same
+     * curve), after checking that it evaluates to finite values across its domain. */
+    for (unsigned i = 0; i <= 256; i++) {
         double y;
-        if (!evaluatePara(p, data, (double)i / (ICC_MAX_CURVE_POINTS - 1), &y)) {
-            free(output);
+        if (!evaluatePara(p, data, i / 256.0, &y))
             return NULL;
-        }
-        put16(output + 12 + i * 2, (uint32_t)lround(y * 65535));
     }
-    CFDataRef result = CFDataCreate(kCFAllocatorDefault, output, (CFIndex)outputSize);
-    free(output);
-    return result;
+    uint8_t output[12 + 4 * 7] = { 0 };
+    memcpy(output, "para", 4);
+    put16(output + 8, be16(data + 8));
+    memcpy(output + 12, data + 12, extent - 12);
+    return CFDataCreate(kCFAllocatorDefault, output, (CFIndex)extent);
 }
 
-static CFDataRef descriptionTag(void)
+/* ---- text tags (description, copyright) ------------------------------------------------------- */
+
+#define ICC_MAX_TEXT 255u
+
+/* The text of a 'desc' (textDescriptionType), 'text' or 'mluc' tag as UTF-16, at most
+ * ICC_MAX_TEXT units; false when the tag is absent or malformed. */
+static bool readText(const uint8_t *data, size_t size, uint16_t *text, size_t *length)
 {
-    static const char text[] = "ImageIO Plus rebuilt profile";
-    size_t ascii = sizeof text;
-    size_t length = align4(12 + ascii + 4 + 4 + 2 + 1 + 67);
-    uint8_t *data = calloc(1, length);
-    if (!data)
-        return NULL;
-    memcpy(data, "desc", 4);
-    put32(data + 8, (uint32_t)ascii);
-    memcpy(data + 12, text, ascii);
-    CFDataRef result = CFDataCreate(kCFAllocatorDefault, data, (CFIndex)length);
-    free(data);
-    return result;
+    *length = 0;
+    if (size < 12)
+        return false;
+    uint32_t type = be32(data);
+    if (type == FOURCC('d','e','s','c') || type == FOURCC('t','e','x','t')) {
+        const uint8_t *ascii = data + (type == FOURCC('d','e','s','c') ? 12 : 8);
+        size_t available = size - (size_t)(ascii - data);
+        size_t count = type == FOURCC('d','e','s','c') ? be32(data + 8) : available;
+        if (count > available)
+            return false;
+        for (size_t i = 0; i < count && ascii[i] && *length < ICC_MAX_TEXT; i++)
+            text[(*length)++] = ascii[i] < 0x80 ? ascii[i] : '?';
+        if (*length || type != FOURCC('d','e','s','c'))
+            return true;
+        /* An empty ASCII part: use the Unicode part, which follows it. */
+        size_t at = 12 + (size_t)count;
+        if (size < at + 8)
+            return true;
+        uint32_t units = be32(data + at + 4);
+        if (units > (size - at - 8) / 2)
+            return false;
+        for (uint32_t i = 0; i < units && *length < ICC_MAX_TEXT; i++) {
+            uint16_t unit = be16(data + at + 8 + i * 2);
+            if (!unit)
+                break;
+            text[(*length)++] = unit;
+        }
+        return true;
+    }
+    if (type == FOURCC('m','l','u','c')) {
+        if (size < 16)
+            return false;
+        uint32_t records = be32(data + 8), recordSize = be32(data + 12);
+        if (!records || recordSize < 12 || records > (size - 16) / recordSize)
+            return false;
+        size_t chosen = 0; /* the en-US record if there is one, otherwise the first */
+        for (uint32_t i = 0; i < records; i++) {
+            const uint8_t *r = data + 16 + (size_t)i * recordSize;
+            if (be16(r) == 0x656e && be16(r + 2) == 0x5553) {
+                chosen = i;
+                break;
+            }
+        }
+        const uint8_t *r = data + 16 + chosen * recordSize;
+        uint32_t bytes = be32(r + 4), offset = be32(r + 8);
+        if (offset > size || bytes > size - offset || (bytes & 1))
+            return false;
+        for (uint32_t i = 0; i < bytes / 2 && *length < ICC_MAX_TEXT; i++)
+            text[(*length)++] = be16(data + offset + i * 2);
+        return true;
+    }
+    return false;
+}
+
+/* A new text tag holding `text`, of the same type as the original: 'mluc', 'desc'
+ * (textDescriptionType, ASCII and Unicode parts) or 'text'. */
+static CFDataRef textTag(uint32_t type, const uint16_t *text, size_t length)
+{
+    uint8_t buffer[16 + 12 + 2 * ICC_MAX_TEXT + 12 + 1 + ICC_MAX_TEXT + 8 + 2 * (ICC_MAX_TEXT + 1) + 3 + 67];
+    memset(buffer, 0, sizeof buffer);
+    size_t size;
+    if (type == FOURCC('m','l','u','c')) {
+        memcpy(buffer, "mluc", 4);
+        put32(buffer + 8, 1);
+        put32(buffer + 12, 12);
+        put16(buffer + 16, 0x656e);
+        put16(buffer + 18, 0x5553);
+        put32(buffer + 20, (uint32_t)(length * 2));
+        put32(buffer + 24, 28);
+        for (size_t i = 0; i < length; i++)
+            put16(buffer + 28 + i * 2, text[i]);
+        size = 28 + length * 2;
+    } else if (type == FOURCC('t','e','x','t')) {
+        memcpy(buffer, "text", 4);
+        for (size_t i = 0; i < length; i++)
+            buffer[8 + i] = text[i] < 0x80 ? (uint8_t)text[i] : '?';
+        size = 8 + length + 1;
+    } else {
+        memcpy(buffer, "desc", 4);
+        put32(buffer + 8, (uint32_t)length + 1);
+        bool unicode = false;
+        for (size_t i = 0; i < length; i++) {
+            buffer[12 + i] = text[i] < 0x80 ? (uint8_t)text[i] : '?';
+            unicode |= text[i] >= 0x80;
+        }
+        size_t at = 12 + length + 1;
+        if (unicode) { /* language 0, then the text with its terminator */
+            put32(buffer + at + 4, (uint32_t)length + 1);
+            for (size_t i = 0; i < length; i++)
+                put16(buffer + at + 8 + i * 2, text[i]);
+            at += 8 + (length + 1) * 2;
+        } else {
+            at += 8;
+        }
+        size = at + 3 + 67; /* ScriptCode: code, count, 67 bytes */
+    }
+    return CFDataCreate(kCFAllocatorDefault, buffer, (CFIndex)size);
 }
 
 static bool keepTag(uint32_t sig)
@@ -422,6 +513,40 @@ static void releaseTags(OutputTag *tags, size_t count)
             CFRelease(tags[i].payload);
 }
 
+/* The system's own standard profiles (sRGB, Adobe RGB, the Generic ones). An embedded profile
+ * byte-identical to one of these is Apple's data, not an attacker's, and passes through unchanged:
+ * ColorSync recognises these exact profiles (sRGB to sRGB, for instance, is not converted), so a
+ * rebuilt copy would render slightly differently and more slowly. */
+static CFDictionaryRef trustedProfiles(void) /* profile data -> colour space name */
+{
+    static CFMutableDictionaryRef profiles;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        profiles = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                             &kCFTypeDictionaryValueCallBacks);
+        const CFStringRef names[] = { kCGColorSpaceSRGB, kCGColorSpaceAdobeRGB1998, kCGColorSpaceGenericRGB,
+                                      kCGColorSpaceGenericRGBLinear, kCGColorSpaceGenericGray,
+                                      kCGColorSpaceGenericGrayGamma2_2, kCGColorSpaceGenericCMYK };
+        for (size_t i = 0; profiles && i < sizeof names / sizeof names[0]; i++) {
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(names[i]);
+            CFDataRef data = space ? CGColorSpaceCopyICCProfile(space) : NULL;
+            if (data && !CFDictionaryContainsKey(profiles, data))
+                CFDictionarySetValue(profiles, data, names[i]);
+            if (data)
+                CFRelease(data);
+            if (space)
+                CGColorSpaceRelease(space);
+        }
+    });
+    return profiles;
+}
+
+CFStringRef IIOPlusICCSystemProfileName(CFDataRef profile)
+{
+    CFDictionaryRef trusted = trustedProfiles();
+    return trusted && profile && CFGetTypeID(profile) == CFDataGetTypeID() ? CFDictionaryGetValue(trusted, profile) : NULL;
+}
+
 CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace,
                              char *reason, size_t reasonSize)
 {
@@ -431,6 +556,11 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
         reason[0] = '\0';
     if (!profile || CFGetTypeID(profile) != CFDataGetTypeID())
         return NULL;
+    if (IIOPlusICCSystemProfileName(profile)) {
+        if (colorSpace && CFDataGetLength(profile) >= 20)
+            *colorSpace = colorSpaceFor(be32(CFDataGetBytePtr(profile) + 16));
+        return CFRetain(profile);
+    }
     CFIndex cfLength = CFDataGetLength(profile);
     const uint8_t *bytes = CFDataGetBytePtr(profile);
     Profile p = { bytes, cfLength > 0 ? (size_t)cfLength : 0, reason, reasonSize };
@@ -475,11 +605,24 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
         }
     }
 
-    OutputTag output[ICC_MAX_TAGS + 1] = { 0 };
+    OutputTag output[ICC_MAX_TAGS + 2] = { 0 };
     size_t outputCount = 0;
-    output[outputCount++] = (OutputTag){ FOURCC('d','e','s','c'), descriptionTag() };
-    if (!output[0].payload)
-        return NULL;
+    static const uint32_t textSignatures[] = { FOURCC('d','e','s','c'), FOURCC('c','p','r','t') };
+    for (unsigned t = 0; t < 2; t++) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (input[i].signature != textSignatures[t])
+                continue;
+            uint16_t text[ICC_MAX_TEXT];
+            size_t length;
+            if (readText(bytes + input[i].offset, input[i].size, text, &length)) {
+                output[outputCount].payload = textTag(be32(bytes + input[i].offset), text, length);
+                if (!output[outputCount].payload)
+                    goto failed;
+                output[outputCount++].signature = textSignatures[t];
+            }
+            break;
+        }
+    }
     bool hasTransform = false;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t sig = input[i].signature;
@@ -496,6 +639,8 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
             output[outputCount].payload = cleanCurve(&p, payload, size);
             if (!output[outputCount].payload)
                 goto failed;
+            output[outputCount].sourceOffset = input[i].offset;
+            output[outputCount].sourceSize = input[i].size;
             output[outputCount++].signature = sig;
             continue;
         } else if (sig == FOURCC('c','h','a','d')) {
@@ -507,6 +652,8 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
         if (!validatePayload(&p, sig, payload, size, deviceComponents, pcsComponents))
             goto failed;
         output[outputCount].signature = sig;
+        output[outputCount].sourceOffset = input[i].offset;
+        output[outputCount].sourceSize = input[i].size;
         output[outputCount].payload = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)size);
         if (!output[outputCount].payload)
             goto failed;
@@ -528,14 +675,25 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
                            (deviceSpace == IIOPlusICCGray && matrixGray);
     if ((!namedClass && !matrixTransform && !hasTransform) ||
         ((profileClass == FOURCC('p','r','t','r') || profileClass == FOURCC('s','p','a','c')) &&
-         !hasSignature(output, outputCount, FOURCC('B','2','A','0'))) ||
+         !matrixTransform && !hasSignature(output, outputCount, FOURCC('B','2','A','0'))) ||
         (namedClass && !named)) {
         fail(&p, "ICC profile has no usable transform");
         goto failed;
     }
 
     size_t headerSize = 132 + outputCount * 12, total = headerSize;
+    size_t shares[ICC_MAX_TAGS + 2]; /* index of the earlier tag whose data a tag reuses, or itself */
     for (size_t i = 0; i < outputCount; i++) {
+        shares[i] = i;
+        for (size_t j = 0; j < i; j++)
+            if (output[i].sourceSize && output[j].sourceOffset == output[i].sourceOffset &&
+                output[j].sourceSize == output[i].sourceSize && output[j].signature != output[i].signature &&
+                CFEqual(output[j].payload, output[i].payload)) {
+                shares[i] = j;
+                break;
+            }
+        if (shares[i] != i)
+            continue;
         CFIndex length = CFDataGetLength(output[i].payload);
         if (length < 0 || (size_t)length > ICC_MAX_SIZE || total > ICC_MAX_SIZE - align4((size_t)length)) {
             fail(&p, "rebuilt ICC profile is too large");
@@ -546,25 +704,29 @@ CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace
     uint8_t *rebuilt = calloc(1, total);
     if (!rebuilt)
         goto failed;
+    /* The header keeps the original's plain values: preferred CMM (4), version (8-11), class and
+     * colour spaces (12-23), date (24-35), platform (40), flags (44), device (48-63), rendering
+     * intent (64, validated), illuminant (68-79) and creator (80). The profile ID (84-99) is left
+     * zero, since the content has changed. */
+    memcpy(rebuilt, bytes, 84);
     put32(rebuilt, (uint32_t)total);
-    memcpy(rebuilt + 4, "IIO+", 4);
     rebuilt[8] = (uint8_t)major;
-    rebuilt[9] = major == 4 ? 0x30 : 0x10;
-    memcpy(rebuilt + 12, bytes + 12, 12);
     memcpy(rebuilt + 36, "acsp", 4);
-    memcpy(rebuilt + 40, "APPL", 4);
     uint32_t intent = be32(bytes + 64);
     put32(rebuilt + 64, intent <= 3 ? intent : 0);
-    putS15(rebuilt + 68, 0.9642); putS15(rebuilt + 72, 1.0); putS15(rebuilt + 76, 0.8249);
-    memcpy(rebuilt + 80, "IIO+", 4);
     put32(rebuilt + 128, (uint32_t)outputCount);
-    size_t position = headerSize;
+    size_t position = headerSize, positions[ICC_MAX_TAGS + 2];
     for (size_t i = 0; i < outputCount; i++) {
         uint8_t *entry = rebuilt + 132 + i * 12;
         CFIndex length = CFDataGetLength(output[i].payload);
         put32(entry, output[i].signature);
-        put32(entry + 4, (uint32_t)position);
         put32(entry + 8, (uint32_t)length);
+        if (shares[i] != i) {
+            put32(entry + 4, (uint32_t)positions[shares[i]]);
+            continue;
+        }
+        positions[i] = position;
+        put32(entry + 4, (uint32_t)position);
         memcpy(rebuilt + position, CFDataGetBytePtr(output[i].payload), (size_t)length);
         position += align4((size_t)length);
     }

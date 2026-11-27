@@ -13,6 +13,7 @@
  *  - decompression limits: a memory ceiling for whole-image buffers and a cap on scans.
  */
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +46,15 @@ _Static_assert(DSTATE_READY == 202 && DSTATE_SCANNING == 205, "ImageIO reads glo
 #define MAX_MEMORY ((long)384 << 20)
 #endif
 #define MAX_SCANS 1000
+
+static void validateDimensions(j_decompress_ptr cinfo, JDIMENSION width, JDIMENSION height,
+                               int components)
+{
+    uint64_t row = (uint64_t)width * (unsigned)(components > 0 ? components : 1);
+    uint64_t rgba = (uint64_t)width * height * 4;
+    if (row > INT32_MAX || rgba > INT32_MAX)
+        ERREXIT(cinfo, JERR_WIDTH_OVERFLOW);
+}
 
 typedef struct ScanLimit {
     struct jpeg_progress_mgr progress;
@@ -184,6 +194,7 @@ EXPORT int _cg_jpeg_read_header(j_decompress_ptr cinfo, boolean requireImage)
     if (result == JPEG_HEADER_OK && (cinfo->data_precision != 8 || cinfo->master->lossless))
         ERREXIT1(cinfo, JERR_BAD_PRECISION, cinfo->data_precision);
     if (result == JPEG_HEADER_OK) {
+        validateDimensions(cinfo, cinfo->image_width, cinfo->image_height, cinfo->num_components);
         filterICCChunks(cinfo);
         markTransposed(cinfo);
     }
@@ -194,7 +205,10 @@ EXPORT boolean _cg_jpeg_start_decompress(j_decompress_ptr cinfo)
 {
     restoreTables(cinfo, false);
     cinfo->out_color_space = outputSpace(cinfo->out_color_space);
-    return jpeg_start_decompress(cinfo);
+    boolean result = jpeg_start_decompress(cinfo);
+    if (result)
+        validateDimensions(cinfo, cinfo->output_width, cinfo->output_height, cinfo->output_components);
+    return result;
 }
 
 EXPORT int _cg_jpeg_consume_input(j_decompress_ptr cinfo)
@@ -214,6 +228,7 @@ EXPORT void _cg_jpeg_calc_output_dimensions(j_decompress_ptr cinfo)
     J_COLOR_SPACE apple = cinfo->out_color_space;
     cinfo->out_color_space = outputSpace(apple);
     jpeg_calc_output_dimensions(cinfo);
+    validateDimensions(cinfo, cinfo->output_width, cinfo->output_height, cinfo->output_components);
     cinfo->out_color_space = apple;
 }
 

@@ -31,14 +31,26 @@ CGColorSpaceRef IIOPlusGrayColorSpace(void)
     return space;
 }
 
-CGColorSpaceRef IIOPlusColorSpaceFromICC(const uint8_t *profile, size_t length, bool gray)
+CGColorSpaceRef IIOPlusColorSpaceFromICCModel(const uint8_t *profile, size_t length,
+                                              IIOPlusICCColorSpace expected)
 {
     CFDataRef data = CFDataCreate(kCFAllocatorDefault, profile, (CFIndex)length);
+    CFStringRef system = data ? IIOPlusICCSystemProfileName(data) : NULL;
+    if (system) { /* the system's own space, as ImageIO uses for these exact profiles */
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(system);
+        CFRelease(data);
+        if (space && CGColorSpaceGetNumberOfComponents(space) ==
+                     (expected == IIOPlusICCGray ? 1u : expected == IIOPlusICCCMYK ? 4u : 3u))
+            return space;
+        if (space)
+            CGColorSpaceRelease(space);
+        return NULL;
+    }
     IIOPlusICCColorSpace color = IIOPlusICCUnknown;
     CFDataRef clean = data ? IIOPlusICCSanitize(data, &color, NULL, 0) : NULL;
     if (data)
         CFRelease(data);
-    if (!clean || color != (gray ? IIOPlusICCGray : IIOPlusICCRGB)) {
+    if (!clean || color != expected) {
         if (clean)
             CFRelease(clean);
         return NULL;
@@ -47,10 +59,33 @@ CGColorSpaceRef IIOPlusColorSpaceFromICC(const uint8_t *profile, size_t length, 
     CFRelease(clean);
     if (!provider)
         return NULL;
-    CGColorSpaceRef space = CGColorSpaceCreateICCBased(gray ? 1 : 3, NULL, provider,
-                                                       gray ? IIOPlusGrayColorSpace() : IIOPlusSRGBColorSpace());
+    size_t components = expected == IIOPlusICCGray ? 1 : expected == IIOPlusICCCMYK ? 4 : 3;
+    CGColorSpaceRef alternate = NULL;
+    bool releaseAlternate = false;
+    if (expected == IIOPlusICCGray)
+        alternate = IIOPlusGrayColorSpace();
+    else if (expected == IIOPlusICCCMYK) {
+        alternate = CGColorSpaceCreateDeviceCMYK();
+        releaseAlternate = true;
+    } else if (expected == IIOPlusICCLab) {
+        const CGFloat white[] = { 0.9642, 1.0, 0.8249 };
+        const CGFloat black[] = { 0, 0, 0 };
+        const CGFloat range[] = { -128, 127, -128, 127 };
+        alternate = CGColorSpaceCreateLab(white, black, range);
+        releaseAlternate = true;
+    } else
+        alternate = IIOPlusSRGBColorSpace();
+    CGColorSpaceRef space = CGColorSpaceCreateICCBased(components, NULL, provider, alternate);
+    if (releaseAlternate && alternate)
+        CGColorSpaceRelease(alternate);
     CGDataProviderRelease(provider);
     return space;
+}
+
+CGColorSpaceRef IIOPlusColorSpaceFromICC(const uint8_t *profile, size_t length, bool gray)
+{
+    return IIOPlusColorSpaceFromICCModel(profile, length,
+                                         gray ? IIOPlusICCGray : IIOPlusICCRGB);
 }
 
 /* ---- H.273 ------------------------------------------------------------------------------------ */

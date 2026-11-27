@@ -70,7 +70,7 @@ The static structs that follow some records in `__DATA,__const` are their
 
 ## Read-side plug-in API (exported; RawCamera.bundle uses exactly this set)
 
-`CGImagePluginGetOptions`, `CGImagePluginGetProperties`, `CGImagePluginGetSession`,
+`CGImagePluginGetOptions`, `CGImagePluginGetProperties`, `CGImagePluginGetMetadata`, `CGImagePluginGetSession`,
 `CGImagePluginSetImage`, `CGImagePluginSetImageBlockProc`, `CGImagePluginSetBandProc`,
 `CGImageReadSession{GetSize,GetBytesAtOffset,GetBytePointer,ReleaseBytePointer,IsFinal,CreateFILE,GetFilePath,Seek,Rewind,SkipBytes}`.
 
@@ -91,6 +91,11 @@ struct IIOGeometry {            /* x86_64 offsets */
 ```
 
 `CGImagePluginSetImage(plugin, CGImageRef)` retains a finished `CGImage` for the index.
+`CGImagePluginGetMetadata(plugin)` returns the image's mutable metadata object. Format readers merge
+parsed metadata into it with the local `CGImageMetadataMerge(destination, source, replace)` helper.
+The local `CGImageMetadataCreateFromLegacyProps` converts the standard TIFF/EXIF/GPS/IPTC
+property dictionaries first. ImageIO Plus resolves all three from ImageIO's symbol table for PSD
+metadata compatibility.
 
 ## libJPEG ABI facts
 

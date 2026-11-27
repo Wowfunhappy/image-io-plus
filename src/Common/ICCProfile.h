@@ -19,4 +19,8 @@ typedef enum IIOPlusICCColorSpace {
 CFDataRef IIOPlusICCSanitize(CFDataRef profile, IIOPlusICCColorSpace *colorSpace,
                              char *reason, size_t reasonSize);
 
+/* The CoreGraphics name of the system colour space whose ICC profile is byte-identical to `profile`
+ * (sRGB, Adobe RGB, the Generic spaces), or NULL. Such a profile is passed through unchanged. */
+CFStringRef IIOPlusICCSystemProfileName(CFDataRef profile);
+
 #endif

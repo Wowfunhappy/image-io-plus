@@ -139,7 +139,7 @@ All of these are **R**, in a codec or path compiled in and reachable through Ima
 
 | CVE | Bug | CVSS | Why uncertain | Source |
 |---|---|---|---|---|
-| CVE-2016-4631 | Talos: tiled TIFF heap overflow in ImageIO | High | Apple listed El Capitan only, even in an update that covered Mavericks. Either the bug is not in 10.9 code or it was left unfixed | https://talosintelligence.com/vulnerability_reports/TALOS-2016-0171 |
+| CVE-2016-4631 | Talos: tiled TIFF heap overflow in ImageIO | High | **Does not match ImageIO-1052:** the vulnerable 10.11 routine allocates from clamped image dimensions and reads a full tile; 1052 allocates `TIFFTileSize()`, rejects a tile larger than its destination geometry, and copies clamped rows. Apple listed El Capitan only even in an update that covered Mavericks | https://talosintelligence.com/vulnerability_reports/TALOS-2016-0171 |
 | CVE-2015-5758, 5781, 5782 | ImageIO TIFF code execution and uninitialized memory | High / Medium | Listed for Yosemite only while Mavericks was still supported | https://support.apple.com/en-us/103491 |
 | CVE-2022-32897, CVE-2021-30662, CVE-2020-9876 | ImageIO TIFF memory corruption (Apple's own code) | High | It is unknown whether the vulnerable ImageIO code exists in 10.9 | https://support.apple.com/en-us/HT213345 ; https://www.zerodayinitiative.com/advisories/ZDI-21-891/ |
 | CVE-2016-3632, CVE-2016-10095, CVE-2015-7554, CVE-2016-5318, CVE-2017-9147-class | `_TIFFVGetField` out-of-bounds writes or stack overflows for certain tags | 5.5–9.8 | Triggered when a caller asks `TIFFGetField` for specific tags. ImageIO does call `TIFFGetField(Defaulted)`, but which tags it requests is unknown | [3632](https://nvd.nist.gov/vuln/detail/CVE-2016-3632), [10095](https://nvd.nist.gov/vuln/detail/CVE-2016-10095), [7554](https://nvd.nist.gov/vuln/detail/CVE-2015-7554) |
@@ -223,7 +223,9 @@ Several unfixed bugs are reachable from a crafted file through the exact API Ima
 - strip chopping during directory reading (CVE-2018-15209, CVE-2018-16335)
 - many directory-parsing out-of-bounds reads and DoS bugs
 
-Apple also left Mavericks without CVE-2016-4631 (tiled TIFF) and later ImageIO TIFF fixes such as CVE-2022-32897. Mitigations if you cannot replace it immediately:
+The public CVE-2016-4631 tiled-TIFF mechanism does not match ImageIO-1052's allocation and copy
+path. Later unattributed ImageIO TIFF fixes such as CVE-2022-32897 may still apply. Mitigations if
+you cannot replace the codec immediately:
 - assert() being compiled in turns the predictor and LogLuv bugs into crashes, not memory corruption.
 - ImageIO does not call the RGBA helpers, so the `tif_getimage.c` bugs (CVE-2025-9900 and others) are not reachable.
 

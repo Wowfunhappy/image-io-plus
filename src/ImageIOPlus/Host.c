@@ -227,6 +227,7 @@ bool IIOPlusHostAttach(IIOPlusImageIO *imageio, IIOPlusHost *host)
         { "_gPlugInLock", (void **)&imageio->pluginLock },
         { "_CGImagePluginGetOptions", (void **)&host->pluginGetOptions },
         { "_CGImagePluginGetProperties", (void **)&host->pluginGetProperties },
+        { "_CGImagePluginGetMetadata", (void **)&host->pluginGetMetadata },
         { "_CGImagePluginGetSession", (void **)&host->pluginGetSession },
         { "_CGImagePluginSetImage", (void **)&host->pluginSetImage },
         { "_CGImageReadSessionGetSize", (void **)&host->readSessionGetSize },
@@ -236,9 +237,16 @@ bool IIOPlusHostAttach(IIOPlusImageIO *imageio, IIOPlusHost *host)
         { "_CGImageReadGetInfo", (void **)&host->readGetInfo },
         { "_CGImageReadSetInfo", (void **)&host->readSetInfo },
         { "_CGImagePlusSetGeometry", (void **)&host->pluginSetGeometry },
+        { "_CGImageMetadataCreateFromLegacyProps", (void **)&host->metadataCreateFromProperties },
+        { "_CGImageMetadataMerge", (void **)&host->metadataMerge },
         { "_CGImageSourceAddProperty", (void **)&host->sourceAddProperty },
         { "_CGImagePixelDataProviderGetSourceImage", (void **)&host->pixelDataProviderGetSourceImage },
         { "_CGImageWriteSessionPutBytes", (void **)&host->writeSessionPutBytes },
+        { "_CGImagePluginInitJPEGAtOffset", (void **)&host->pluginInitJPEGAtOffset },
+        { "_CreateMetadataFromXMPBuffer", (void **)&host->metadataFromXMPBuffer },
+        { "_createMetadataFromDatabuffer", (void **)&host->metadataFromExifBuffer },
+        { "_createMetadataFromIPTCDatabuffer", (void **)&host->metadataFromIPTCBuffer },
+        { "_flagsFromImageSourceOptions", (void **)&host->flagsFromImageSourceOptions },
     };
     if (resolveSymbols(&image, requests, sizeof requests / sizeof requests[0]) != 0) {
         IIOPlusLog("ImageIO %s lacks symbols ImageIOPlus needs; new formats are not registered", uuid);

@@ -69,8 +69,8 @@ Scope: three libraries in
   `wrong scanline width`, `bad scanline data`, `unable to allocate buffer space`,
   `RGBE read error`), consistent with derivation from Bruce Walter's public `rgbe.c`.
 - **Apple-patch baseline.** I read every Mavericks-applicable Apple security advisory
-  from 10.9.0 (HT6011) through the final Mavericks update, Security Update 2015-008
-  Mavericks (HT205637, 8 Dec 2015), plus the 2016 El-Capitan-era bundles that list
+  from 10.9.0 (HT6011) through the final Mavericks update, Security Update 2016-004
+  Mavericks (HT206903, 18 July 2016), including bundles that list
   Mavericks 10.9.5 as "available for." **No Mavericks advisory ever updates the bundled
   libpng/giflib version or fixes a PNG, GIF, or Radiance/HDR *decode* bug inside
   ImageIO's codec libraries.** (The libpng-1.6.20 update Apple shipped for
@@ -233,9 +233,8 @@ interactionless previews.
 
 Reviewed advisories (all read for ImageIO/libpng/CoreGraphics/QuickLook/image entries):
 HT6011, HT6084, HT6150, HT6207, HT6246, HT6296, HT6443 (10.9.5 / SU 2014-004), HT6531,
-HT204244, HT204413, HT204563, HT204659, HT204942, HT205031, HT205375, HT205637 (SU
-2015-008 Mavericks, the **last** Mavericks update), and the 2016 bundles HT206167,
-HT206567, HT206903. Findings:
+HT204244, HT204413, HT204563, HT204659, HT204942, HT205031, HT205375, HT205637,
+HT206167, HT206567 and HT206903 (SU 2016-004 Mavericks, the **last** Mavericks update). Findings:
 
 - Mavericks ImageIO **did** receive non-PNG/GIF/HDR fixes through Dec 2015: `.sgi`
   CVE-2015-1139 (HT204659), `.tiff` CVE-2015-3703 + libtiff 4.0.4 CVE-2014-8127/8/9/30

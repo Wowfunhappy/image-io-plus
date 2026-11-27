@@ -5,7 +5,8 @@
  * Options: -p prints the full property dictionary of each image; -o DIR writes each rendered image
  * as PNG into DIR (through ImageIO's PNG destination); -t SIZE also writes a thumbnail of at most
  * SIZE pixels (CGImageSourceCreateThumbnailAtIndex) and -c also writes the image's middle third
- * (CGImageCreateWithImageInRect), both into DIR.
+ * (CGImageCreateWithImageInRect), both into DIR. -v also prints each image's pixel layout (bits per
+ * pixel, bytes per row, bitmap info) and colour space (model, components, profile description).
  */
 #include <ApplicationServices/ApplicationServices.h>
 #include <getopt.h>
@@ -29,6 +30,30 @@ static long number(CFDictionaryRef d, CFStringRef key)
     if (n && CFGetTypeID(n) == CFNumberGetTypeID())
         CFNumberGetValue(n, kCFNumberLongType, &v);
     return v;
+}
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+/* The ASCII text of an ICC profile's 'desc' tag (v2 textDescriptionType), or nothing. */
+static void profileDescription(const uint8_t *p, size_t length, char *out, size_t size)
+{
+    if (length < 132)
+        return;
+    uint32_t count = be32(p + 128);
+    for (uint32_t i = 0; i < count && 132 + (size_t)(i + 1) * 12 <= length; i++) {
+        const uint8_t *entry = p + 132 + i * 12;
+        uint32_t offset = be32(entry + 4), tagSize = be32(entry + 8);
+        if (be32(entry) != 0x64657363 || offset > length || tagSize > length - offset || tagSize < 12)
+            continue;
+        if (be32(p + offset) != 0x64657363)
+            return; /* v4 multiLocalizedUnicodeType: not decoded here */
+        uint32_t n = be32(p + offset + 8);
+        if (n > tagSize - 12) n = tagSize - 12;
+        if (n >= size) n = (uint32_t)size - 1;
+        memcpy(out, p + offset + 12, n);
+        out[n] = 0;
+        return;
+    }
 }
 
 static double seconds(uint64_t ticks)
@@ -56,11 +81,12 @@ static void writePNG(CGImageRef image, const char *dir, const char *file, size_t
 
 int main(int argc, char **argv)
 {
-    bool printProperties = false, crop = false;
+    bool printProperties = false, crop = false, verbose = false;
     const char *outputDir = NULL;
     int option, thumbnail = 0;
-    while ((option = getopt(argc, argv, "po:t:c")) != -1) {
+    while ((option = getopt(argc, argv, "po:t:cv")) != -1) {
         if (option == 'p') printProperties = true;
+        else if (option == 'v') verbose = true;
         else if (option == 'o') outputDir = optarg;
         else if (option == 't') thumbnail = atoi(optarg);
         else if (option == 'c') crop = true;
@@ -110,6 +136,18 @@ int main(int argc, char **argv)
                    number(properties, kCGImagePropertyPixelWidth), number(properties, kCGImagePropertyPixelHeight),
                    number(properties, kCGImagePropertyDepth), number(properties, kCGImagePropertyOrientation),
                    delay, (unsigned long long)hash, elapsed * 1000);
+            if (verbose) {
+                CGColorSpaceRef space = CGImageGetColorSpace(image);
+                CFDataRef icc = space ? CGColorSpaceCopyICCProfile(space) : NULL;
+                char description[64] = "";
+                if (icc)
+                    profileDescription(CFDataGetBytePtr(icc), (size_t)CFDataGetLength(icc), description, sizeof description);
+                printf("    layout bpp=%zu rowbytes=%zu bitmapinfo=0x%x space=model%d/%zu icc=%ld \"%s\"\n",
+                       CGImageGetBitsPerPixel(image), CGImageGetBytesPerRow(image), (unsigned)CGImageGetBitmapInfo(image),
+                       space ? (int)CGColorSpaceGetModel(space) : -1, space ? CGColorSpaceGetNumberOfComponents(space) : 0,
+                       icc ? (long)CFDataGetLength(icc) : -1L, description);
+                if (icc) CFRelease(icc);
+            }
             if (printProperties && properties)
                 CFShow(properties);
             if (outputDir)

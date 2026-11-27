@@ -103,6 +103,18 @@ build_HEIF() {
     build_engine libHEIF "src/Engines/HEIF/HEIFEngine.c" "$d/libheif.a $d/libde265.a $d/libkvazaar.a $CXX_RUNTIME"
 }
 
+build_SGI() {
+    build_engine libSGI "src/Engines/SGI/SGIEngine.c" ""
+}
+
+build_MPO() {
+    build_engine libMPO "src/Engines/MPO/MPOEngine.c" ""
+}
+
+build_PSD() {
+    build_engine libPSD "src/Engines/PSD/PSDEngine.c" "-lz"
+}
+
 # build_adapter NAME "SOURCES" "LIBS" [extra compile flags]: an original ImageIO codec dylib's ABI.
 # Exports exactly the original's symbols, and loads libImageIOPlus so the registry hook is present
 # before ImageIO initializes. The load is weak: nothing is imported from it, and an adapter whose
@@ -225,7 +237,7 @@ check_exports() {
     return $status
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
