@@ -20,7 +20,7 @@ Each format is readable and writable by every application that uses ImageIO:
 | Format | Reads | Writes |
 |---|---|---|
 | WebP (`org.webmproject.webp`) | lossy, lossless, alpha, animation, ICC, EXIF | lossy or lossless (at quality 1.0), alpha, ICC, orientation |
-| AVIF (`public.avif`) | 8/10/12-bit, alpha, grids, image sequences, HDR, crop/rotate/mirror | lossy or lossless (at quality 1.0), alpha, 16-bit sources, orientation |
+| AVIF (`public.avif`) | 8/10/12-bit, alpha, grids, image sequences, HDR, crop/rotate/mirror | lossy or lossless (at quality 1.0), alpha, orientation; 16-bit sources are stored at 10 bits (AV1 has no 16-bit mode, so they are not lossless) |
 | JPEG XL (`public.jpeg-xl`) | lossy, lossless, alpha, animation, HDR, ICC, EXIF | lossy or lossless (at quality 1.0), alpha, 16-bit sources |
 | HEIF / HEIC (`public.heif`, `public.heic`) | HEVC stills, multiple images, image sequences, alpha, ICC, EXIF | HEVC, alpha, ICC, orientation |
 
@@ -214,8 +214,9 @@ The tools in `tests/tools/` build with `xcrun clang`. Each one's header comment 
 * `tests/gen/icc_cve.py` writes ICC profiles and PNGs carrying the published ColorSync triggers.
 * `tests/gen/bounds_regress.py` writes regression files for the PSD layer-record and JPEG 2000
   palette bounds fixes (its header says what a fixed build reports).
-* `tests/gen/review_regress.py` writes regression files for the WebP one-frame animation, SGI
-  DIMENSION and JPEG XL compressed-Exif fixes.
+* `tests/gen/review_regress.py` writes regression files for the WebP animation, SGI DIMENSION,
+  JPEG XL compressed-Exif and grey-profile fixes; `tests/gen/jxl_gray.c` writes a grey + alpha
+  JPEG XL that keeps its own profile.
 * `iiop-gc` and `iiop-threads` are described above.
 
 Pointing `DYLD_LIBRARY_PATH` at `build/stage/System/Library/Frameworks/ImageIO.framework/Versions/A/Resources`

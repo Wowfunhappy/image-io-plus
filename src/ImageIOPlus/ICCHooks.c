@@ -41,6 +41,10 @@ static CFDataRef standardProfile(IIOPlusICCColorSpace color)
     return data;
 }
 
+/* A profile the rebuilder refuses is replaced with the standard profile of its colour model. When
+ * not even the model can be read (a truncated or invalid header), nothing is returned: Apple's
+ * constructors fail on such data too, and ImageIO then picks a space matching the image's own
+ * channel count, where a substituted sRGB profile could disagree with it. */
 static CFDataRef sanitizeOrStandard(CFDataRef data, IIOPlusICCColorSpace *color)
 {
     char reason[192];
@@ -48,9 +52,9 @@ static CFDataRef sanitizeOrStandard(CFDataRef data, IIOPlusICCColorSpace *color)
     if (!clean) {
         if (getenv("IIOPLUS_DEBUG"))
             IIOPlusLog("replaced malformed ICC profile: %s", reason[0] ? reason : "not CFData");
+        if (*color == IIOPlusICCUnknown)
+            return NULL;
         clean = standardProfile(*color);
-        if (!clean && *color != IIOPlusICCRGB)
-            clean = standardProfile(IIOPlusICCRGB);
     }
     return clean;
 }
@@ -73,7 +77,7 @@ static CGColorSpaceRef guardedColorSpaceCreateWithICCProfile(CFDataRef data)
     CGColorSpaceRef space = clean ? gColorSpaceCreateWithICCProfile(clean) : NULL;
     if (clean)
         CFRelease(clean);
-    if (!space)
+    if (!space && color != IIOPlusICCUnknown)
         space = standardSpace(color, 0);
     return space;
 }

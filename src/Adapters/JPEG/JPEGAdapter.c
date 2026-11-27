@@ -56,8 +56,11 @@ static void validateDimensions(j_decompress_ptr cinfo, JDIMENSION width, JDIMENS
         ERREXIT(cinfo, JERR_WIDTH_OVERFLOW);
 }
 
+/* Per decompress object, allocated in its permanent pool by _cg_jpeg_CreateDecompress and
+ * installed as its progress monitor. */
 typedef struct ScanLimit {
     struct jpeg_progress_mgr progress;
+    bool transposed;            /* the quantisation tables are currently transposed */
 } ScanLimit;
 
 static void limitScans(j_common_ptr cinfo)
@@ -96,7 +99,14 @@ static J_COLOR_SPACE inputSpace(J_COLOR_SPACE space)
 
 /* ---- transposed quantisation tables ------------------------------------------------------------ */
 
-/* Decompress objects whose tables are currently transposed. */
+/* The object's own state, unless its progress monitor has been replaced. */
+static ScanLimit *stateOf(j_decompress_ptr cinfo)
+{
+    return cinfo->progress && cinfo->progress->progress_monitor == limitScans ? (ScanLimit *)cinfo->progress : NULL;
+}
+
+/* Fallback for objects without their own state: decompress objects whose tables are currently
+ * transposed. */
 #define MAX_TRACKED 64
 static pthread_mutex_t gTransposedLock = PTHREAD_MUTEX_INITIALIZER;
 static j_decompress_ptr gTransposed[MAX_TRACKED];
@@ -118,6 +128,14 @@ static void transposeTables(j_decompress_ptr cinfo)
 
 static void markTransposed(j_decompress_ptr cinfo)
 {
+    ScanLimit *state = stateOf(cinfo);
+    if (state) {
+        if (!state->transposed) {
+            transposeTables(cinfo);
+            state->transposed = true;
+        }
+        return;
+    }
     pthread_mutex_lock(&gTransposedLock);
     for (int i = 0; i < MAX_TRACKED; i++)
         if (gTransposed[i] == cinfo) {
@@ -136,6 +154,15 @@ static void markTransposed(j_decompress_ptr cinfo)
 /* Puts the tables back in natural order before libjpeg-turbo latches them for decoding. */
 static void restoreTables(j_decompress_ptr cinfo, bool forget)
 {
+    ScanLimit *state = stateOf(cinfo);
+    if (state) {
+        if (state->transposed) {
+            state->transposed = false;
+            if (!forget)
+                transposeTables(cinfo);
+        }
+        return;
+    }
     pthread_mutex_lock(&gTransposedLock);
     for (int i = 0; i < MAX_TRACKED; i++)
         if (gTransposed[i] == cinfo) {
@@ -182,6 +209,7 @@ EXPORT void _cg_jpeg_CreateDecompress(j_decompress_ptr cinfo, int version, size_
     cinfo->mem->max_memory_to_use = MAX_MEMORY;
     ScanLimit *limit = (ScanLimit *)(*cinfo->mem->alloc_small)((j_common_ptr)cinfo, JPOOL_PERMANENT, sizeof *limit);
     limit->progress.progress_monitor = limitScans;
+    limit->transposed = false;
     cinfo->progress = &limit->progress;
 }
 

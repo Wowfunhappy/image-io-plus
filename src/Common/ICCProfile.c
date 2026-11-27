@@ -171,8 +171,10 @@ static bool validateMAB(Profile *p, const uint8_t *data, size_t size, unsigned e
         !validateCurveSet(p, data, size, offsets[4], aCurves, offsets))
         return false;
     if (offsets[1]) {
-        if (input != 3 || output != 3)
-            return fail(p, "mAB/mBA matrix requires three channels");
+        /* The matrix sits on the PCS side (between the M and B curves), which must have three
+         * channels; the device side (A curves, CLUT) may have any count, as in CMYK profiles. */
+        if ((reverse ? input : output) != 3)
+            return fail(p, "mAB/mBA matrix requires three PCS channels");
         size_t bound = size;
         for (unsigned i = 0; i < 5; i++)
             if (offsets[i] > offsets[1] && offsets[i] < bound)

@@ -24,6 +24,7 @@ typedef struct WebPSource {
     CGColorSpaceRef colorSpace;
     int orientation;
     WebPData exif;                  /* points into the source data */
+    bool alpha;                     /* the decoded canvas can have transparency */
 } WebPSource;
 
 static void releaseWebPSource(void *parsed)
@@ -71,6 +72,20 @@ static void *parseWebP(CFDataRef data, bool final, IIOSourceStatus *status)
         releaseWebPSource(s);
         *status = -4;
         return NULL;
+    }
+
+    /* WebPAnimDecoder leaves the canvas transparent where no frame has drawn, so an animation
+     * with a frame that does not cover the canvas has transparency even without the ALPHA flag. */
+    s->alpha = (s->flags & ALPHA_FLAG) != 0;
+    if (!s->alpha && (s->flags & ANIMATION_FLAG)) {
+        WebPIterator frame;
+        if (WebPDemuxGetFrame(demux, 1, &frame)) {
+            do
+                s->alpha = frame.x_offset != 0 || frame.y_offset != 0 ||
+                           (uint32_t)frame.width != s->width || (uint32_t)frame.height != s->height;
+            while (!s->alpha && WebPDemuxNextFrame(&frame));
+            WebPDemuxReleaseIterator(&frame);
+        }
     }
 
     WebPChunkIterator chunk;
@@ -213,7 +228,7 @@ static bool webpInit(IIOPluginRef plugin, size_t index)
         IIOPlusSourceRelease(source);
         return false;
     }
-    bool alpha = (s->flags & ALPHA_FLAG) != 0;
+    bool alpha = s->alpha;
     CFMutableDictionaryRef properties = gIIOPlusHost->pluginGetProperties(plugin);
     IIOPlusSetBasicProperties(properties, s->width, s->height, 8, alpha, false, s->orientation, s->colorSpace);
     if (s->exif.size)
@@ -262,6 +277,34 @@ static void orientationExif(int orientation, uint8_t out[26])
     memset(out + 22, 0, 4); /* next IFD */
 }
 
+/* Each grey level of `profile` (NULL: generic grey, gamma 2.2) as sRGB, converted by CoreGraphics. */
+static bool grayToSRGB(CFDataRef profile, uint8_t table[256][4])
+{
+    CGColorSpaceRef gray = profile ? CGColorSpaceCreateWithICCProfile(profile)
+                                   : CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    uint8_t ramp[256];
+    for (int i = 0; i < 256; i++)
+        ramp[i] = (uint8_t)i;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, ramp, sizeof ramp, NULL);
+    CGImageRef image = gray && provider ? CGImageCreate(256, 1, 8, 8, 256, gray, (CGBitmapInfo)kCGImageAlphaNone,
+                                                        provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+    CGContextRef context = srgb ? CGBitmapContextCreate(table, 256, 1, 8, 256 * 4, srgb,
+                                                        (CGBitmapInfo)kCGImageAlphaNoneSkipLast) : NULL;
+    bool ok = image && context;
+    if (ok) {
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+        CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+        CGContextDrawImage(context, CGRectMake(0, 0, 256, 1), image);
+    }
+    if (context) CGContextRelease(context);
+    if (image) CGImageRelease(image);
+    if (provider) CGDataProviderRelease(provider);
+    if (srgb) CGColorSpaceRelease(srgb);
+    if (gray) CGColorSpaceRelease(gray);
+    return ok;
+}
+
 static bool webpWrite(IIOWriteSessionRef session, CFDictionaryRef destinationProperties, CFArrayRef images, CFArrayRef imageProperties)
 {
     if (!session || !images || CFArrayGetCount(images) != 1)
@@ -275,20 +318,27 @@ static bool webpWrite(IIOWriteSessionRef session, CFDictionaryRef destinationPro
         return false;
     if (rendered.width > WEBP_MAX_DIMENSION || rendered.height > WEBP_MAX_DIMENSION || rendered.gray) {
         if (rendered.gray) {
-            /* WebP has no gray mode: expand to RGB. */
+            /* WebP has no grey mode: expand to sRGB through the grey profile, and write no
+             * profile (a grey ICC profile cannot describe RGB data; WebP without one is sRGB). */
             size_t row, bytes;
+            uint8_t table[256][4];
             uint8_t *rgba = IIOPlusCheckGeometry(rendered.width, rendered.height, 4, &row, &bytes) ? calloc(1, bytes) : NULL;
-            if (rgba && rendered.width <= WEBP_MAX_DIMENSION && rendered.height <= WEBP_MAX_DIMENSION) {
+            if (rgba && rendered.width <= WEBP_MAX_DIMENSION && rendered.height <= WEBP_MAX_DIMENSION &&
+                grayToSRGB(rendered.iccProfile, table)) {
                 for (size_t y = 0; y < rendered.height; y++)
                     for (size_t x = 0; x < rendered.width; x++) {
-                        uint8_t v = rendered.pixels[y * rendered.bytesPerRow + x];
+                        const uint8_t *v = table[rendered.pixels[y * rendered.bytesPerRow + x]];
                         uint8_t *p = rgba + y * row + x * 4;
-                        p[0] = p[1] = p[2] = v; p[3] = 255;
+                        p[0] = v[0]; p[1] = v[1]; p[2] = v[2]; p[3] = 255;
                     }
                 free(rendered.pixels);
                 rendered.pixels = rgba;
                 rendered.bytesPerRow = row;
                 rendered.gray = false;
+                if (rendered.iccProfile) {
+                    CFRelease(rendered.iccProfile);
+                    rendered.iccProfile = NULL;
+                }
             } else {
                 free(rgba);
                 IIOPlusRenderedImageFree(&rendered);

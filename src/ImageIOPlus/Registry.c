@@ -224,6 +224,7 @@ static void replaceReadRecords(void)
 /* ---- registration ----------------------------------------------------------------------------- */
 
 static bool gRegistered;
+static bool gRefused;   /* ImageIO's list was not the expected one: register nothing */
 
 /* ImageIO's own read records, by type. Every Mavericks ImageIO build has exactly these. */
 static const char *const kOriginalRecordTypes[kImageIOOriginalPluginCount] = {
@@ -315,10 +316,13 @@ static void buildPluginListWithRecords(void)
     if (*gImageIO.pluginCount != kImageIOOriginalPluginCount) {
         IIOPlusLog("ImageIO built %zu plug-ins, not %d; new formats are not registered",
                    *gImageIO.pluginCount, kImageIOOriginalPluginCount);
+        gRefused = true;
         return;
     }
-    if (!originalRecordsValid())
+    if (!originalRecordsValid()) {
+        gRefused = true;
         return;
+    }
     replaceReadRecords();
     gRegistered = appendRecords();
 }
@@ -427,7 +431,7 @@ __attribute__((constructor)) static void IIOPlusRegister(void)
     *gImageIO.dlsymImport = (void *)rawAwareDlsym;
 
     pthread_once(gImageIO.buildPluginListOnce, buildPluginListWithRecords);
-    if (gRegistered)
+    if (gRegistered || gRefused)
         return;
 
     /* ImageIO's once ran before this initializer. Appending is safe both before the RAW phase

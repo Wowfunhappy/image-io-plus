@@ -9,6 +9,13 @@ embedding them (iCCP), for regression tests of the ICC rebuilder (src/Common/ICC
 
 The rebuilder must refuse both (tests/tools/iiop-icc reports why), and ImageIO with ImageIO Plus
 must decode the PNGs with the profile replaced by a standard one: the bytes never reach ColorSync.
+
+It also writes a valid profile the rebuilder must accept:
+
+- cmyk-mab-matrix.icc: a CMYK output profile whose A2B0 (mAB, 4 inputs, 3 outputs) and B2A0
+  (mBA, 3 inputs, 4 outputs) use every element, matrix included. The matrix sits on the
+  three-channel PCS side; the rebuilder once required three channels on both sides and replaced
+  such profiles with Generic CMYK.
 """
 import os
 import struct
@@ -16,7 +23,7 @@ import sys
 import zlib
 
 
-def profile(tags, version=0x04200000):
+def profile(tags, version=0x04200000, cls=b'mntr', space=b'RGB '):
     count = len(tags)
     offset = 128 + 4 + 12 * count
     table, body = b'', b''
@@ -26,7 +33,7 @@ def profile(tags, version=0x04200000):
         table += struct.pack('>4sII', signature, offset + len(body), len(data))
         body += data
     size = offset + len(body)
-    header = (struct.pack('>I4sI4s4s4s', size, b'appl', version, b'mntr', b'RGB ', b'XYZ ') + b'\0' * 12 +
+    header = (struct.pack('>I4sI4s4s4s', size, b'appl', version, cls, space, b'XYZ ') + b'\0' * 12 +
               b'acsp' + b'APPL' + b'\0' * 20 + struct.pack('>I', 0) + struct.pack('>iii', 63190, 65536, 54061) +
               b'\0' * 48)
     assert len(header) == 128
@@ -47,6 +54,27 @@ def mab(inputs, outputs, curves):
     return b'mAB \0\0\0\0' + struct.pack('>BBBB', inputs, outputs, 0, 0) + struct.pack('>IIIII', 32, 0, 0, 0, 0) + curves
 
 
+def lut_ab(reverse, inputs, outputs):
+    """A complete mAB (or mBA when reverse) with B, matrix, M, CLUT and A elements."""
+    pcs, device = (inputs, outputs) if reverse else (outputs, inputs)
+    curves = lambda n: LINEAR * n
+    one = 65536
+    matrix = struct.pack('>12i', one, 0, 0, 0, one, 0, 0, 0, one, 0, 0, 0)
+    grid = 2 ** inputs
+    clut = struct.pack('16B', *([2] * inputs + [0] * (16 - inputs))) + b'\x01\0\0\0'
+    clut += bytes(bytearray((i * 37) & 0xff for i in range(grid * outputs)))
+    while len(clut) % 4:
+        clut += b'\0'
+    parts = [curves(pcs), matrix, curves(pcs), clut, curves(device)]  # B, matrix, M, CLUT, A
+    offsets, body, at = [], b'', 32
+    for part in parts:
+        offsets.append(at)
+        body += part
+        at += len(part)
+    kind = b'mBA ' if reverse else b'mAB '
+    return kind + b'\0\0\0\0' + struct.pack('>BBBB', inputs, outputs, 0, 0) + struct.pack('>5I', *offsets) + body
+
+
 def png(profile_bytes):
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
@@ -64,6 +92,10 @@ def main():
         'cve-2021-30942': base + [(b'A2B0', mab(3, 3, WRAPPING * 3)), (b'B2A0', mab(3, 3, LINEAR * 3))],
         'cve-2021-30917': base + [(b'A2B0', mab(0, 3, LINEAR * 3)), (b'B2A0', mab(3, 0, LINEAR * 3))],
     }
+    valid = profile(base + [(b'A2B0', lut_ab(False, 4, 3)), (b'B2A0', lut_ab(True, 3, 4))],
+                    cls=b'prtr', space=b'CMYK')
+    with open(os.path.join(out, 'cmyk-mab-matrix.icc'), 'wb') as f:
+        f.write(valid)
     for name, tags in sorted(cases.items()):
         data = profile(tags)
         with open(os.path.join(out, name + '.icc'), 'wb') as f:

@@ -307,6 +307,16 @@ static void releaseDecodeContext(void *context)
     free(c);
 }
 
+/* Grey images that keep their original profile decode as grey (with alpha when present) in their
+ * own grey colour space: libjxl cannot convert them to sRGB, and their samples follow the file's
+ * tone curve (linear, gamma 1.8, ...). Others decode as RGBA in sRGB or the file's RGB space. */
+static unsigned outputChannels(const JXLSource *s)
+{
+    if (s->gray && !s->convertToSRGB)
+        return s->alpha ? 2 : 1;
+    return 4;
+}
+
 static bool decodeJXL(void *context, uint8_t *pixels, size_t bytesPerRow)
 {
     DecodeContext *c = context;
@@ -324,7 +334,10 @@ static bool decodeJXL(void *context, uint8_t *pixels, size_t bytesPerRow)
         JxlDecoderSkipFrames(d, c->index - s->nextFrame);
         s->nextFrame = c->index;
     }
-    JxlPixelFormat format = { 4, s->sixteen ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, bytesPerRow };
+    unsigned channels = outputChannels(s), colours = channels - (s->alpha ? 1 : 0);
+    if (channels == 4)
+        colours = 3;
+    JxlPixelFormat format = { channels, s->sixteen ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, bytesPerRow };
     while (d) {
         JxlDecoderStatus status = JxlDecoderProcessInput(d);
         if (status == JXL_DEC_COLOR_ENCODING) {
@@ -352,19 +365,21 @@ static bool decodeJXL(void *context, uint8_t *pixels, size_t bytesPerRow)
         s->decoder = NULL;
     }
     pthread_mutex_unlock(&c->source->lock);
-    if (ok && s->alpha) {
-        /* libjxl delivers straight alpha; CoreGraphics draws it premultiplied. */
+    if (ok && s->alpha && channels == 4) {
+        /* libjxl delivers straight alpha; RGBA images are handed over premultiplied. Grey ones
+         * keep straight alpha (kCGImageAlphaLast, as ImageIO's PNG reader does): premultiplying
+         * samples on a linear or other non-sRGB curve at 8 bits would lose the dark levels. */
         for (size_t y = 0; y < s->height; y++) {
             if (s->sixteen) {
                 uint16_t *p = (uint16_t *)(pixels + y * bytesPerRow);
-                for (size_t x = 0; x < s->width; x++, p += 4)
-                    for (int k = 0; k < 3; k++)
-                        p[k] = (uint16_t)(((uint32_t)p[k] * p[3] + 32767) / 65535);
+                for (size_t x = 0; x < s->width; x++, p += channels)
+                    for (unsigned k = 0; k < colours; k++)
+                        p[k] = (uint16_t)(((uint32_t)p[k] * p[channels - 1] + 32767) / 65535);
             } else {
                 uint8_t *p = pixels + y * bytesPerRow;
-                for (size_t x = 0; x < s->width; x++, p += 4)
-                    for (int k = 0; k < 3; k++)
-                        p[k] = (uint8_t)(((unsigned)p[k] * p[3] + 127) / 255);
+                for (size_t x = 0; x < s->width; x++, p += channels)
+                    for (unsigned k = 0; k < colours; k++)
+                        p[k] = (uint8_t)(((unsigned)p[k] * p[channels - 1] + 127) / 255);
             }
         }
     }
@@ -400,16 +415,18 @@ static bool jxlInit(IIOPluginRef plugin, size_t index)
     }
     context->source = source;
     context->index = index;
+    unsigned channels = outputChannels(s), bytesPerSample = s->sixteen ? 2 : 1;
+    CGImageAlphaInfo alphaInfo = channels < 4 ? (s->alpha ? kCGImageAlphaLast : kCGImageAlphaNone)
+                               : s->alpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast;
     IIOPlusImageDescription description = {
         .width = s->width, .height = s->height,
-        .bitsPerComponent = s->sixteen ? 16 : 8, .bitsPerPixel = s->sixteen ? 64 : 32,
-        .bitmapInfo = (CGBitmapInfo)(s->alpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast) |
-                      (s->sixteen ? kCGBitmapByteOrder16Host : 0),
-        /* Gray images decode to RGBA with equal channels. */
-        .colorSpace = s->gray ? IIOPlusSRGBColorSpace() : s->colorSpace,
+        .bitsPerComponent = 8 * bytesPerSample, .bitsPerPixel = 8 * bytesPerSample * channels,
+        .bitmapInfo = (CGBitmapInfo)alphaInfo | (s->sixteen ? kCGBitmapByteOrder16Host : 0),
+        /* Grey images converted to sRGB decode to RGBA with equal channels. */
+        .colorSpace = channels < 4 ? s->colorSpace : s->gray ? IIOPlusSRGBColorSpace() : s->colorSpace,
         .decode = decodeJXL, .context = context, .releaseContext = releaseDecodeContext,
     };
-    if (!IIOPlusCheckGeometry(s->width, s->height, s->sixteen ? 8 : 4, &description.bytesPerRow, NULL)) {
+    if (!IIOPlusCheckGeometry(s->width, s->height, channels * bytesPerSample, &description.bytesPerRow, NULL)) {
         releaseDecodeContext(context);
         return false;
     }

@@ -7,6 +7,10 @@ corpus directory (build/test/corpus); its WebP and JPEG XL files are wrapped.
   larger). It went down the still-image path, which requires a frame the size of the canvas, and
   decoded blank. Fixed: the frame is composited onto a transparent canvas.
 
+- webp-anim-no-alpha-flag.webp: the same without the VP8X ALPHA flag. The canvas outside the frame
+  is still transparent, but the image was described as opaque and that border drew black. Fixed:
+  the image has alpha whenever a frame does not cover the canvas.
+
 - sgi-dimension1.sgi, sgi-dimension2.sgi (src/Engines/SGI/SGIEngine.c): DIMENSION 1 (one row) with
   YSIZE and ZSIZE 0, and DIMENSION 2 (one channel) with ZSIZE 0. The SGI format says those fields
   are ignored for such images; they were rejected. Fixed: 16x1 and 16x4 greyscale ramps.
@@ -16,12 +20,21 @@ corpus directory (build/test/corpus); its WebP and JPEG XL files are wrapped.
   The Exif buffer was sized from the compressed length and the file failed to open. Fixed: it
   opens, with the same pixels as jxl/grayscale.jxl.
 
+- gray-linear.icc, gray-linear.png, gray-alpha-linear.png: a linear grey profile (Generic Gray
+  Profile with gamma 1.0) and grey ramps carrying it, without and with alpha. Saved as lossless JPEG
+  XL (iiop-convert -q 1.0 gray-linear.png public.jpeg-xl gray-linear.jxl) the grey keeps its
+  profile; the engine labelled such files sRGB, up to 73 levels off. Fixed: draws as the PNG does.
+  tests/gen/jxl_gray.c writes the grey + alpha case from gray-linear.icc. Saved as WebP, the grey
+  PNG used to carry its grey profile into an RGB file; it is now converted to sRGB and draws as
+  the PNG does.
+
 The HEIF image-list fix (src/Engines/HEIF/HEIFEngine.c) is exercised by Nokia's C005.heic in the
 corpus: its primary image is the thumbnail of its only top-level image.
 """
 import os
 import struct
 import sys
+import zlib
 
 
 def chunk(kind, data):
@@ -32,7 +45,7 @@ def le24(value):
     return struct.pack('<I', value)[:3]
 
 
-def webp(still):
+def webp(still, alphaFlag=True):
     if still[:4] != b'RIFF' or still[8:12] != b'WEBP' or still[12:16] not in (b'VP8 ', b'VP8L'):
         raise ValueError('expected a simple (VP8/VP8L) WebP')
     frame = still[12:]
@@ -45,7 +58,8 @@ def webp(still):
         bits = struct.unpack('<I', payload[1:5])[0]
         width, height = (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
     canvasW, canvasH = width + 64, height + 64
-    vp8x = struct.pack('<B', 0x12) + b'\0\0\0' + le24(canvasW - 1) + le24(canvasH - 1)  # ANIM | ALPHA
+    flags = 0x12 if alphaFlag else 0x02  # ANIM | ALPHA, or ANIM alone
+    vp8x = struct.pack('<B', flags) + b'\0\0\0' + le24(canvasW - 1) + le24(canvasH - 1)
     anim = struct.pack('<IH', 0, 0)  # transparent background, loop forever
     anmf = le24(16 // 2) + le24(16 // 2) + le24(width - 1) + le24(height - 1) + le24(100) + b'\x02'
     body = b'WEBP' + chunk(b'VP8X', vp8x) + chunk(b'ANIM', anim) + chunk(b'ANMF', anmf + chunk(kind, payload))
@@ -80,6 +94,33 @@ def jxl(codestream):
             box(b'brob', b'Exif' + bytes(EXIF_BROTLI)) + box(b'jxlc', codestream))
 
 
+def linearGray():
+    """Generic Gray Profile with its kTRC set to gamma 1.0 (and its profile ID cleared)."""
+    icc = bytearray(open('/System/Library/ColorSync/Profiles/Generic Gray Profile.icc', 'rb').read())
+    for i in range(struct.unpack('>I', bytes(icc[128:132]))[0]):
+        sig, off, size = struct.unpack('>4sII', bytes(icc[132 + 12 * i:144 + 12 * i]))
+        if sig == b'kTRC':
+            if bytes(icc[off:off + 4]) != b'curv' or struct.unpack('>I', bytes(icc[off + 8:off + 12]))[0] != 1:
+                raise ValueError('expected a single-gamma kTRC')
+            icc[off + 12:off + 14] = struct.pack('>H', 0x0100)
+    icc[84:100] = b'\0' * 16
+    return bytes(icc)
+
+
+def grayPNG(icc, alpha):
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+    rows = []
+    for y in range(64):
+        row = bytearray(b'\0')
+        for x in range(256):
+            row += bytearray([x, (y * 4) & 0xff]) if alpha else bytearray([x])
+        rows.append(bytes(row))
+    header = struct.pack('>IIBBBBB', 256, 64, 8, 4 if alpha else 0, 0, 0, 0)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'iCCP', b'linear gray\0\0' + zlib.compress(icc)) +
+            chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b''))
+
+
 def main():
     out, corpus = sys.argv[1], sys.argv[2]
     if not os.path.isdir(out):
@@ -89,9 +130,15 @@ def main():
         with open(os.path.join(out, name), 'wb') as f:
             f.write(data)
 
-    write('webp-anim-one-frame.webp', webp(open(os.path.join(corpus, 'webp/test.webp'), 'rb').read()))
+    still = open(os.path.join(corpus, 'webp/test.webp'), 'rb').read()
+    write('webp-anim-one-frame.webp', webp(still))
+    write('webp-anim-no-alpha-flag.webp', webp(still, alphaFlag=False))
     write('sgi-dimension1.sgi', sgi(1, 16, 0, 0))
     write('sgi-dimension2.sgi', sgi(2, 16, 4, 0))
+    icc = linearGray()
+    write('gray-linear.icc', icc)
+    write('gray-linear.png', grayPNG(icc, False))
+    write('gray-alpha-linear.png', grayPNG(icc, True))
     write('jxl-brob-exif.jxl', jxl(open(os.path.join(corpus, 'jxl/grayscale.jxl'), 'rb').read()))
 
 
