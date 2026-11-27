@@ -32,6 +32,12 @@ Each format is readable and writable by every application that uses ImageIO:
   output.
 * Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
   images. A Spotlight importer supplies their dimensions, camera details and location.
+* QuickLook and Preview show an animation's first frame. Both animate only GIFs: AppKit sets up
+  frames only for sources of type `com.compuserve.gif` (`NSBitmapImageRep`), QuickLook's image
+  view (ImageKit) animates only what ImageIO reports as GIF, and Preview's frame sidebar is
+  limited to GIF, TIFF, MPO, ICO and ICNS. Applications that animate through ImageIO directly,
+  such as Safari, play them; the frame timing is in each frame's `{GIF}` dictionary, as ImageIO's
+  GIF reader provides it.
 
 ## Hardened built-in formats
 

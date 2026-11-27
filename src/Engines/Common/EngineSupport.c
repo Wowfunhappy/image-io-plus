@@ -440,8 +440,19 @@ void IIOPlusAddFrameTiming(CFMutableDictionaryRef properties, CFStringRef format
     CFMutableDictionaryRef gif = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
                                                            &kCFTypeDictionaryValueCallBacks);
     if (gif) {
-        IIOPlusSetNumber(gif, kCGImagePropertyGIFUnclampedDelayTime, delay);
-        IIOPlusSetNumber(gif, kCGImagePropertyGIFDelayTime, clamped);
+        /* As 32-bit floats, as ImageIO's GIF reader stores them: AppKit reads the delay with
+         * CFNumberGetValue(kCFNumberFloatType), which refuses a double it cannot convert exactly. */
+        float values[2] = { (float)delay, (float)clamped };
+        CFNumberRef unclampedNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloat32Type, &values[0]);
+        CFNumberRef delayNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloat32Type, &values[1]);
+        if (unclampedNumber) {
+            CFDictionarySetValue(gif, kCGImagePropertyGIFUnclampedDelayTime, unclampedNumber);
+            CFRelease(unclampedNumber);
+        }
+        if (delayNumber) {
+            CFDictionarySetValue(gif, kCGImagePropertyGIFDelayTime, delayNumber);
+            CFRelease(delayNumber);
+        }
         IIOPlusSetInteger(gif, kCGImagePropertyGIFLoopCount, loopCount);
         CFDictionarySetValue(properties, kCGImagePropertyGIFDictionary, gif);
         CFRelease(gif);

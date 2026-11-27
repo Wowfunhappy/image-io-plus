@@ -8,3 +8,6 @@
 /-
 /docs/abi/-
 /docs/cve/-
+
+# Finder folder settings
+.DS_Store
