@@ -19,38 +19,53 @@
 
 enum { kFormatRGBE = 0x08, kFormatFloat = 0x10 };
 
-/* Parses the header from the stream's current position; leaves it at the first pixel byte. */
+/* Reads one header line without its newline into `line` (NUL-terminated); the rest of a longer
+ * line is consumed and dropped, and *whole says whether the line fitted. False at end of file. */
+static bool readLine(FILE *fp, char *line, size_t size, bool *whole)
+{
+    size_t length = 0;
+    int c;
+    *whole = true;
+    while ((c = getc(fp)) != EOF && c != '\n') {
+        if (length + 1 < size)
+            line[length++] = (char)c;
+        else
+            *whole = false;
+    }
+    line[length] = '\0';
+    return c != EOF || length > 0 || !*whole;
+}
+
+/* Parses the header from the stream's current position; leaves it at the first pixel byte. Header
+ * lines are read whole: Apple's reader read them in 127-byte pieces, so a long SOFTWARE= or
+ * comment line could end the header early and the file failed to open. */
 static bool readHeader(FILE *fp, int *width, int *height, int *format)
 {
     char line[128];
+    bool whole;
     *format = 0;
-    if (!fgets(line, sizeof line, fp))
-        return false;
-    bool first = true;
-    for (;;) {
-        if (!first && !fgets(line, sizeof line, fp))
+    for (bool first = true;; first = false) {
+        if (!readLine(fp, line, sizeof line, &whole))
             return false;
-        bool magic = first && line[0] == '#' && line[1] == '?';
-        first = false;
-        if (magic)
+        if (first && line[0] == '#' && line[1] == '?')
             continue;
-        if (line[0] == '\0' || line[0] == '\n')
+        if (line[0] == '\0' && whole)
             return false; /* no FORMAT specifier */
-        if (strcmp(line, "FORMAT=32-bit_rle_rgbe\n") == 0) {
+        if (whole && strcmp(line, "FORMAT=32-bit_rle_rgbe") == 0) {
             *format = kFormatRGBE;
             break;
         }
-        if (strcmp(line, "FORMAT=float\n") == 0) {
+        if (whole && strcmp(line, "FORMAT=float") == 0) {
             *format = kFormatFloat;
             break;
         }
     }
     /* Further header lines up to the blank line are skipped. */
     do {
-        if (!fgets(line, sizeof line, fp))
+        if (!readLine(fp, line, sizeof line, &whole))
             return false;
-    } while (line[0] != '\n');
-    if (!fgets(line, sizeof line, fp))
+    } while (line[0] != '\0' || !whole);
+    if (!readLine(fp, line, sizeof line, &whole) || !whole)
         return false;
     int a, b;
     if (sscanf(line, "-Y %d +X %d", &a, &b) == 2 || sscanf(line, "+Y %d +X %d", &a, &b) == 2) {

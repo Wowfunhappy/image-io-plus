@@ -28,6 +28,11 @@ corpus directory (build/test/corpus); its WebP and JPEG XL files are wrapped.
   PNG used to carry its grey profile into an RGB file; it is now converted to sRGB and draws as
   the PNG does.
 
+- hdr-long-header.hdr (src/Adapters/Radiance/RadianceAdapter.c): a 2x2 Radiance file whose header has
+  a 127-character SOFTWARE= line before FORMAT= and a 254-character comment after it. Header lines
+  were read in 127-byte pieces (as Apple's reader did), so the leftover newline ended the header
+  early and the file failed to open. Fixed: it opens, 2x2.
+
 The HEIF image-list fix (src/Engines/HEIF/HEIFEngine.c) is exercised by Nokia's C005.heic in the
 corpus: its primary image is the thumbnail of its only top-level image.
 """
@@ -121,6 +126,13 @@ def grayPNG(icc, alpha):
             chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b''))
 
 
+def hdrLongHeader():
+    header = (b'#?RADIANCE\n' + b'SOFTWARE=' + b'x' * 118 + b'\n' + b'FORMAT=32-bit_rle_rgbe\n' +
+              b'# ' + b'y' * 252 + b'\n' + b'\n' + b'-Y 2 +X 2\n')
+    pixels = b'\x80\x40\x20\x81' * 4  # flat RGBE
+    return header + pixels
+
+
 def main():
     out, corpus = sys.argv[1], sys.argv[2]
     if not os.path.isdir(out):
@@ -135,6 +147,7 @@ def main():
     write('webp-anim-no-alpha-flag.webp', webp(still, alphaFlag=False))
     write('sgi-dimension1.sgi', sgi(1, 16, 0, 0))
     write('sgi-dimension2.sgi', sgi(2, 16, 4, 0))
+    write('hdr-long-header.hdr', hdrLongHeader())
     icc = linearGray()
     write('gray-linear.icc', icc)
     write('gray-linear.png', grayPNG(icc, False))
