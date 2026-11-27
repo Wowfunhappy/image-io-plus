@@ -3,3 +3,8 @@
 /deps/build/
 /deps/work/
 /build/
+
+# Stray "defaults export ... -" output that appears in working directories
+/-
+/docs/abi/-
+/docs/cve/-
