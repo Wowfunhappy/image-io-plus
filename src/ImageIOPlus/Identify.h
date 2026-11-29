@@ -14,6 +14,7 @@ bool IIOPlusIdentifyHEIC(const uint8_t *header, size_t length);
 bool IIOPlusIdentifySGI(const uint8_t *header, size_t length);
 bool IIOPlusIdentifyMPO(const uint8_t *header, size_t length);
 bool IIOPlusIdentifyPSD(const uint8_t *header, size_t length);
+bool IIOPlusIdentifyQOI(const uint8_t *header, size_t length);
 
 typedef enum IIOPlusISOBMFFKind {
     IIOPlusISOBMFFNone,

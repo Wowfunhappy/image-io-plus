@@ -16,6 +16,7 @@
 				<string>public.jpeg-xl</string>
 				<string>public.heif</string>
 				<string>public.heic</string>
+				<string>org.qoiformat.qoi</string>
 			</array>
 		</dict>
 	</array>

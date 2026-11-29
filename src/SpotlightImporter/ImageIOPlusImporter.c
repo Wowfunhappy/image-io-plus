@@ -1,6 +1,6 @@
 /*
  * ImageIOPlus.mdimporter: Spotlight metadata for the image types ImageIO Plus adds (WebP, AVIF,
- * JPEG XL, HEIF/HEIC), which the system's Image.mdimporter does not claim. It reads the image's
+ * JPEG XL, HEIF/HEIC, QOI), which the system's Image.mdimporter does not claim. It reads the image's
  * properties through ImageIO (no pixels are decoded) and maps them onto the attributes
  * Image.mdimporter sets for other formats: size, depth, alpha, colour model and profile,
  * resolution, orientation, camera and exposure details, capture date and location.

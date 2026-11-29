@@ -20,5 +20,6 @@ kvazaar|2.3.2|https://github.com/ultravideo/kvazaar/releases/download/v2.3.2/kva
 libheif|1.23.7|https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz|f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
 imath|3.2.3|https://github.com/AcademySoftwareFoundation/Imath/archive/refs/tags/v3.2.3.tar.gz|e10c12b3f21f45bf08e09d4215d9c7691368d747beebd840de0b6fefed2df9f8
 libdeflate|1.26|https://github.com/ebiggers/libdeflate/releases/download/v1.26/libdeflate-1.26.tar.gz|125856d4656e0feab660f94842f835923410c9281fedbcee64598c918da42b5a
+qoi|ffb2d2cb74a1|https://github.com/phoboslab/qoi/archive/ffb2d2cb74a1de60819b21b939f7209aa53e91c1.tar.gz|3f1b2df41d4fecdc25a18c2f6a2add3182601a2182245d67da6aeb575e3a7724
 openexr|3.5.5|https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.5.5.tar.gz|c31d62f76cec06f738d4521f4062b51977e3cf6fb2644a1d505de3d291d78e2d
 '

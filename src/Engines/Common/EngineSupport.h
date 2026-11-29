@@ -147,6 +147,9 @@ typedef struct IIOPlusRenderedImage {
 /* Renders a destination image (CGImagePixelDataProvider) into unpremultiplied pixels in its own
  * RGB or gray colour space; 16 bits per component when `allowSixteen` and the source is deeper. */
 bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowSixteen, IIOPlusRenderedImage *out);
+/* The same, always as 8-bit RGBA converted to sRGB (iccProfile is sRGB's), for formats that cannot
+ * carry a colour profile. */
+bool IIOPlusRenderDestinationImageSRGB(IIOPixelDataProviderRef provider, IIOPlusRenderedImage *out);
 void IIOPlusRenderedImageFree(IIOPlusRenderedImage *image);
 
 /* kCGImageDestinationLossyCompressionQuality from the image's or destination's properties

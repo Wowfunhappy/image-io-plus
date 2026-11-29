@@ -107,6 +107,10 @@ build_SGI() {
     build_engine libSGI "src/Engines/SGI/SGIEngine.c" ""
 }
 
+build_QOI() {
+    build_engine libQOI "src/Engines/QOI/QOIEngine.c" ""
+}
+
 build_MPO() {
     build_engine libMPO "src/Engines/MPO/MPOEngine.c" ""
 }
@@ -244,7 +248,8 @@ check_stage() {
     expected="$(printf '%s\n' \
         "${RES_DIR#/}/libImageIOPlus.dylib" "${RES_DIR#/}/libWebP.dylib" "${RES_DIR#/}/libAVIF.dylib" \
         "${RES_DIR#/}/libJXL.dylib" "${RES_DIR#/}/libHEIF.dylib" "${RES_DIR#/}/libSGI.dylib" \
-        "${RES_DIR#/}/libMPO.dylib" "${RES_DIR#/}/libPSD.dylib" "${RES_DIR#/}/libGIF.dylib" \
+        "${RES_DIR#/}/libMPO.dylib" "${RES_DIR#/}/libPSD.dylib" "${RES_DIR#/}/libQOI.dylib" \
+        "${RES_DIR#/}/libGIF.dylib" \
         "${RES_DIR#/}/libJP2.dylib" "${RES_DIR#/}/libJPEG.dylib" "${RES_DIR#/}/libOpenEXR.dylib" \
         "${RES_DIR#/}/libPng.dylib" "${RES_DIR#/}/libRadiance.dylib" "${RES_DIR#/}/libTIFF.dylib" \
         System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Info.plist \
@@ -259,7 +264,7 @@ check_stage() {
     fi
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF QOI SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

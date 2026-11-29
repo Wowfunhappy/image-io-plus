@@ -115,6 +115,7 @@ typedef enum IIOPlusFormat {
     IIOPlusFormatSGI,
     IIOPlusFormatMPO,
     IIOPlusFormatPSD,
+    IIOPlusFormatQOI,
     IIOPlusFormatCount
 } IIOPlusFormat;
 

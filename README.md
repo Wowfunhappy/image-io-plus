@@ -23,6 +23,7 @@ Each format is readable and writable by every application that uses ImageIO:
 | AVIF (`public.avif`) | 8/10/12-bit, alpha, grids, image sequences, HDR, crop/rotate/mirror | lossy or lossless (at quality 1.0), alpha, orientation; 16-bit sources are stored at 10 bits (AV1 has no 16-bit mode, so they are not lossless) |
 | JPEG XL (`public.jpeg-xl`) | lossy, lossless, alpha, animation, HDR, ICC, EXIF | lossy or lossless (at quality 1.0), alpha, 16-bit sources |
 | HEIF / HEIC (`public.heif`, `public.heic`) | HEVC stills, multiple images, image sequences, alpha, ICC, EXIF | HEVC, alpha, ICC, orientation |
+| QOI (`org.qoiformat.qoi`) | RGB and RGBA, sRGB or linear | lossless, RGB or RGBA, converted to sRGB (QOI has no colour profiles) |
 
 * Animations report frame timing in the `{GIF}` dictionary as well as in their own (`{WebP}`,
   `{AVIS}`, `{JXL}`, `{HEICS}`), so applications that animate GIFs (Safari, for one) animate these

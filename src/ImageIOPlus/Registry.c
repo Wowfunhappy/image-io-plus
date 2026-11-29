@@ -64,6 +64,7 @@ static const char *const kEngineLibrary[IIOPlusFormatCount] = {
     [IIOPlusFormatSGI] = "libSGI.dylib",
     [IIOPlusFormatMPO] = "libMPO.dylib",
     [IIOPlusFormatPSD] = "libPSD.dylib",
+    [IIOPlusFormatQOI] = "libQOI.dylib",
 };
 
 static const IIOPlusFormatCallbacks *gCallbacks[IIOPlusFormatCount];
@@ -137,6 +138,7 @@ DEFINE_TRAMPOLINES(heic, IIOPlusFormatHEIC)
 DEFINE_TRAMPOLINES(sgi, IIOPlusFormatSGI)
 DEFINE_TRAMPOLINES(mpo, IIOPlusFormatMPO)
 DEFINE_TRAMPOLINES(psd, IIOPlusFormatPSD)
+DEFINE_TRAMPOLINES(qoi, IIOPlusFormatQOI)
 
 /* ---- records ---------------------------------------------------------------------------------- */
 
@@ -145,6 +147,7 @@ static const CFStringRef kTypeAVIF = CFSTR("public.avif");
 static const CFStringRef kTypeJXL = CFSTR("public.jpeg-xl");
 static const CFStringRef kTypeHEIF = CFSTR("public.heif");
 static const CFStringRef kTypeHEIC = CFSTR("public.heic");
+static const CFStringRef kTypeQOI = CFSTR("org.qoiformat.qoi");
 
 #define RECORD(name, type, exts, identifyFunction, capabilities)                                        \
     {                                                                                                   \
@@ -164,6 +167,7 @@ static IIOPluginInfo gRecords[] = {
            kCanRGB | kCanGray | kCan8BPS | kCan16BPS | kCanOrientation | kCanICC | kCanAlpha),
     RECORD(heic, kTypeHEIC, ".heic.heics.", IIOPlusIdentifyHEIC,
            kCanRGB | kCanGray | kCan8BPS | kCan16BPS | kCanOrientation | kCanICC | kCanAlpha),
+    RECORD(qoi, kTypeQOI, ".qoi.", IIOPlusIdentifyQOI, kCanRGB | kCanGray | kCan8BPS | kCanAlpha),
 };
 #define kRecordCount (sizeof gRecords / sizeof gRecords[0])
 

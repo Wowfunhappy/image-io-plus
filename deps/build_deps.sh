@@ -18,7 +18,7 @@ LIBCXX="$TBUILD/libcxx"
 [ -f "$LIBCXX/lib/libc++.a" ] || { echo "ERROR: run toolchain/bootstrap.sh first" >&2; exit 1; }
 
 ALL_PACKAGES="zlib libjpeg-turbo libpng giflib libtiff openjpeg libwebp dav1d libaom libavif
-              highway brotli lcms2 libjxl libde265 kvazaar libheif imath libdeflate openexr"
+              highway brotli lcms2 libjxl libde265 kvazaar libheif imath libdeflate openexr qoi"
 
 manifest() { # manifest NAME FIELD  (FIELD: 2 version, 3 url, 4 sha256)
     echo "$DEPS_MANIFEST" | awk -F'|' -v n="$1" -v f="$2" '$1 == n { print $f }'
@@ -259,6 +259,11 @@ build_libdeflate() {
 build_openexr() {
     cmake_build "$SRC" -DBUILD_TESTING=OFF -DOPENEXR_BUILD_TOOLS=OFF -DOPENEXR_INSTALL_EXAMPLES=OFF \
         -DOPENEXR_BUILD_EXAMPLES=OFF -DOPENEXR_FORCE_INTERNAL_DEFLATE=OFF -DOPENEXR_FORCE_INTERNAL_IMATH=OFF
+}
+
+build_qoi() {
+    # A single header, compiled into the QOI engine (commit ffb2d2cb74a1, 2026-09-27; no releases).
+    cp "$SRC/qoi.h" "$PREFIX/include/"
 }
 
 # ---- driver -----------------------------------------------------------------------------------------

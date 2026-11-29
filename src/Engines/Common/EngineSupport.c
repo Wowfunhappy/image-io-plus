@@ -311,7 +311,8 @@ static void unpremultiply16(uint8_t *pixels, size_t width, size_t height, size_t
     }
 }
 
-bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowSixteen, IIOPlusRenderedImage *out)
+static bool renderDestinationImage(IIOPixelDataProviderRef provider, bool allowSixteen, bool forceSRGB,
+                                   IIOPlusRenderedImage *out)
 {
     memset(out, 0, sizeof *out);
     CGImageRef image = provider ? gIIOPlusHost->pixelDataProviderGetSourceImage(provider) : NULL;
@@ -323,13 +324,13 @@ bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowS
                     alpha != kCGImageAlphaNoneSkipLast;
     CGColorSpaceRef source = CGImageGetColorSpace(image);
     CGColorSpaceModel model = source ? CGColorSpaceGetModel(source) : kCGColorSpaceModelUnknown;
-    bool gray = model == kCGColorSpaceModelMonochrome && !hasAlpha && !CGImageIsMask(image);
+    bool gray = !forceSRGB && model == kCGColorSpaceModelMonochrome && !hasAlpha && !CGImageIsMask(image);
     bool sixteen = allowSixteen && CGImageGetBitsPerComponent(image) > 8;
     size_t components = gray ? 1 : 4;
     size_t bpc = sixteen ? 16 : 8;
 
     CGColorSpaceRef space;
-    if (gray || model == kCGColorSpaceModelRGB)
+    if (!forceSRGB && (gray || model == kCGColorSpaceModelRGB))
         space = CGColorSpaceRetain(source);
     else
         space = CGColorSpaceRetain(IIOPlusSRGBColorSpace());
@@ -375,6 +376,16 @@ bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowS
     out->iccProfile = CGColorSpaceCopyICCProfile(space);
     CGColorSpaceRelease(space);
     return true;
+}
+
+bool IIOPlusRenderDestinationImage(IIOPixelDataProviderRef provider, bool allowSixteen, IIOPlusRenderedImage *out)
+{
+    return renderDestinationImage(provider, allowSixteen, false, out);
+}
+
+bool IIOPlusRenderDestinationImageSRGB(IIOPixelDataProviderRef provider, IIOPlusRenderedImage *out)
+{
+    return renderDestinationImage(provider, false, true, out);
 }
 
 void IIOPlusRenderedImageFree(IIOPlusRenderedImage *image)

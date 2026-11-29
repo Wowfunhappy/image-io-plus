@@ -14,6 +14,14 @@ bool IIOPlusIdentifyWebP(const uint8_t *header, size_t length)
     return header && length >= 12 && memcmp(header, "RIFF", 4) == 0 && memcmp(header + 8, "WEBP", 4) == 0;
 }
 
+/* "qoif", then a 14-byte header's channel count (3 or 4) and colour space (0 or 1) when present. */
+bool IIOPlusIdentifyQOI(const uint8_t *header, size_t length)
+{
+    if (!header || length < 4 || memcmp(header, "qoif", 4) != 0)
+        return false;
+    return length < 14 || ((header[12] == 3 || header[12] == 4) && header[13] <= 1);
+}
+
 bool IIOPlusIdentifyJXL(const uint8_t *header, size_t length)
 {
     static const uint8_t container[12] = { 0, 0, 0, 0x0c, 'J', 'X', 'L', ' ', 0x0d, 0x0a, 0x87, 0x0a };
