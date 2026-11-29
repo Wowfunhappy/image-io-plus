@@ -11,3 +11,6 @@
 
 # Finder folder settings
 .DS_Store
+
+# The installer package built from Packaging/ImageIO Plus.pkgproj
+/Packaging/DMG Image/*.pkg

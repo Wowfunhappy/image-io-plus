@@ -558,6 +558,7 @@ Local, read-only, on 13F1911: `nm`/`otool -tV` of `ImageIO` (both slices; `__CGI
 `_LoadQuickTime`, `_decodeTiledTIFF`, `_initImageJPEG`, MPO call graph, ICC choke points),
 `CoreGraphics`, `CoreImage`, `AppKit`, `vImage`, `QD.framework` (i386 `QDPict*`, `_MyCommentProc`,
 `_AttemptToRegisterQuicktime`), `ColorSync` (tag classes, `InitializeCurveTable`), `/usr/bin/sips`,
-`/usr/sbin/pictd`, the original codec dylibs in `build/original-system/` (exports);
+`/usr/sbin/pictd`, the original codec dylibs (exports; a backup since removed, the same files as in
+Security Update 2016-004);
 `DeRez -only thng` of the QuickTime component resource files; `lsbom` of the SU 2016-004 receipt;
 `stat -f %SB` build dates.

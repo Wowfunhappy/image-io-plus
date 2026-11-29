@@ -8,10 +8,12 @@ ImageIO Plus does two things for OS X Mavericks (10.9.2 to 10.9.5):
   with current, maintained versions.
 
 Everything is universal (i386 and x86_64), and every change is a file inside ImageIO's own
-folder, apart from the type declarations and the Spotlight importer.
+folder, apart from the type declarations, the Spotlight importer and a login item that makes
+Preview the default application for the new formats.
 
-Installing it means placing files in `/System`. [docs/INSTALL.md](docs/INSTALL.md) lists the
-payload, the pre- and post-install steps, and how to uninstall.
+It is distributed as an installer package, which requires 10.9.5 and a restart. The disk image
+also holds `Uninstall.command`, which puts back Apple's original libraries (downloaded from
+Apple's Security Update 2016-004 for Mavericks) and removes everything ImageIO Plus added.
 
 ## New formats
 
@@ -36,7 +38,7 @@ Each format is readable and writable by every application that uses ImageIO:
   display. Writers embed the source's profile. Lossy JPEG XL images whose colour is only an ICC
   profile (no structured colour encoding) are decoded to sRGB.
 * Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
-  images. They get a Preview document icon, and a login item makes Preview their default
+  images. Each gets its own Preview-style document icon, and a login item makes Preview their default
   application for each user who has not chosen another. A Spotlight importer supplies their
   dimensions, camera details and location.
 * QuickLook and Preview show an animation's first frame. Both animate only GIFs: AppKit sets up
@@ -190,6 +192,9 @@ These are ranked in [docs/cve/jp2-exr-imageio.md](docs/cve/jp2-exr-imageio.md) �
 * **Robustness.** ImageIO keeps working if libImageIOPlus is missing (it is loaded weakly), and
   libImageIOPlus leaves alone any ImageIO whose plug-in records are not laid out as expected.
   Six Mavericks ImageIO builds (10.9.2 to 10.9.5 13F1911) were tested on both architectures.
+* **Switches.** Setting the environment variable `IIOPLUS_DISABLE=1` for a process turns the new
+  formats off in that process. Setting `IIOPLUS_DEBUG=1` copies ImageIO Plus's log messages to
+  stderr.
 
 ## Building
 
@@ -201,11 +206,11 @@ Requirements:
 ```sh
 toolchain/bootstrap.sh     # clang 22 (vendored), libc++, CMake, Ninja, NASM, Python, Meson
 deps/build_deps.sh         # the third-party libraries, static, both architectures
-./build.sh                 # everything into build/stage/, plus build/licenses/ and build/SHA256SUMS
+./build.sh                 # everything into build/stage/ (the installer's payload), plus build/SHA256SUMS
 ```
 
-`./build.sh NAME…` rebuilds single components: `ImageIOPlus WebP AVIF JXL HEIF SGI MPO PSD JPEG
-TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses`. Every build checks each replacement's
+`./build.sh NAME…` rebuilds single components: `ImageIOPlus WebP AVIF JXL HEIF QOI SGI MPO PSD
+JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Agent Importer Licenses`. Every build checks each replacement's
 exports against the original's.
 
 Changes to third-party sources are patch files under `deps/patches/` and
@@ -241,7 +246,8 @@ on both architectures and keeps any that crash or hang.
 ## Licensing
 
 ImageIO Plus's own code is in `src/` and `tests/`. The bundled libraries keep their licenses;
-`./build.sh Licenses` collects their notices into `build/licenses/`.
+`./build.sh Licenses` collects their notices into `Packaging/DMG Image/Legal.txt`, which ships on
+the disk image with the installer.
 
 * **Permissive licenses (BSD, MIT, zlib, Apache-2.0 and similar):** zlib, libjpeg-turbo, libpng,
   giflib, libtiff, OpenJPEG, libwebp, dav1d, libaom, libavif, highway, brotli, Little CMS, libjxl,

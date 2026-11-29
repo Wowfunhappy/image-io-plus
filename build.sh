@@ -221,19 +221,50 @@ build_Importer() {
 
 # Third-party license, copyright and patent notices for the libraries linked into the dylibs, one
 # folder per package, for the package's documentation. Not installed into /System.
-build_Licenses() {
-    local dest="$OUT/licenses" tree="$ROOT/deps/work/tree" dir name f
-    rm -rf "$dest"
-    mkdir -p "$dest"
-    for dir in "$tree"/*/; do
-        name="$(basename "$dir")"
-        mkdir -p "$dest/$name"
-        for f in "$dir"LICENSE* "$dir"COPYING* "$dir"COPYRIGHT* "$dir"PATENTS* "$dir"README.ijg; do
-            [ -f "$f" ] && cp "$f" "$dest/$name/"
-        done
-        [ -n "$(ls "$dest/$name")" ] || { echo "no license file for $name"; return 1; }
+# The license, copyright and patent notices of every bundled library, from its source tree.
+license_files() {
+    local f
+    for f in "$1"*; do
+        case "$(basename "$f")" in
+            LICENSE*|COPYING*|COPYRIGHT*|PATENTS*|README.ijg) [ -f "$f" ] && echo "$f" ;;
+        esac
     done
-    echo "    COLLECTED $(ls "$dest" | wc -l | tr -d ' ') license folders"
+}
+
+build_Licenses() {
+    local tree="$ROOT/deps/work/tree" dir f
+    for dir in "$tree"/*/; do
+        [ -n "$(license_files "$dir")" ] || { echo "no license file for $(basename "$dir")"; return 1; }
+    done
+
+    # All of them in one file, for the disk image that carries the installer.
+    local legal="$ROOT/Packaging/DMG Image/Legal.txt"
+    if [ ! -d "$(dirname "$legal")" ]; then
+        echo "    SKIPPED Legal.txt: no Packaging/DMG Image folder"
+        return 0
+    fi
+    local rule="================================================================================"
+    {
+        # Opening sentence as worded in Apple's acknowledgements and those of Packages.
+        echo "Portions of this Software may utilize the following copyrighted material, the use of which"
+        echo "is hereby acknowledged."
+        echo
+        # Statements two of the licenses require in the documentation of binary distributions, in
+        # their own words: the IJG license (libjpeg-turbo) and the Berkeley license of libtiff's
+        # tif_lzw.c.
+        echo "This software is based in part on the work of the Independent JPEG Group."
+        echo "This product includes software developed by the University of California, Berkeley."
+        echo
+        for dir in "$tree"/*/; do echo "  $(basename "$dir")"; done
+        for dir in "$tree"/*/; do
+            printf '\n\n%s\n%s\n%s\n' "$rule" "$(basename "$dir")" "$rule"
+            license_files "$dir" | while IFS= read -r f; do
+                printf '\n--- %s ---\n\n' "$(basename "$f")"
+                cat "$f"
+            done
+        done
+    } > "$legal"
+    echo "    WROTE Packaging/DMG Image/Legal.txt"
 }
 
 # ---- gates ------------------------------------------------------------------------------------------

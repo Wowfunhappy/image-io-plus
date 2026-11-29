@@ -1,0 +1,12 @@
+ImageIO is Apple’s framework for reading and writing image files. ImageIO Plus adds support for these new types of images:
+
+- AVIF
+- HEIC
+- HEIF
+- JPEG XL
+- QOI
+- WebP
+
+For security reasons, ImageIO Plus also updates the parts of ImageIO that read older image formats.
+
+You will be guided through the steps necessary to install ImageIO Plus.
