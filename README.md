@@ -31,6 +31,10 @@ Each format is readable and writable by every application that uses ImageIO:
 * Images are delivered already oriented, cropped and mirrored as their files specify.
 * HDR (PQ or HLG) content is mapped to SDR (diffuse white at 203 nits), since Mavericks has no HDR
   output.
+* Wide-gamut images (Display P3, BT.2020, Adobe RGB) keep their gamut: each image is delivered in
+  its own colour space, from its ICC profile or its CICP code points, and ColorSync maps it to the
+  display. Writers embed the source's profile. Lossy JPEG XL images whose colour is only an ICC
+  profile (no structured colour encoding) are decoded to sRGB.
 * Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
   images. A Spotlight importer supplies their dimensions, camera details and location.
 * QuickLook and Preview show an animation's first frame. Both animate only GIFs: AppKit sets up

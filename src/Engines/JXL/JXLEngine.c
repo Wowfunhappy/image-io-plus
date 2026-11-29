@@ -149,6 +149,32 @@ static JxlDecoder *newDecoder(JXLSource *s, int events)
     return d;
 }
 
+/* Lossy (XYB) images are decoded into a colour space chosen here. To keep wide gamuts (Display P3,
+ * BT.2020, Adobe RGB...), colour images with a structured colour encoding use it, with the sRGB
+ * curve in place of PQ or HLG (HDR is shown as SDR, as before, but no longer clipped to sRGB's
+ * gamut). Images whose colour is only an ICC profile stay sRGB: converting XYB into an arbitrary
+ * profile goes through the CMS's inverse of it, which for display-calibration profiles in libjxl's
+ * own conformance files produced blank images. Grey images keep sRGB. Called at
+ * JXL_DEC_COLOR_ENCODING by scan() and decodeJXL(), so both make the same choice. */
+static void setXYBOutput(JxlDecoder *d, const JXLSource *s)
+{
+    if (!s->gray) {
+        JxlColorEncoding encoding;
+        if (JxlDecoderGetColorAsEncodedProfile(d, JXL_COLOR_PROFILE_TARGET_ORIGINAL, &encoding) == JXL_DEC_SUCCESS) {
+            if (encoding.color_space == JXL_COLOR_SPACE_RGB) {
+                if (encoding.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
+                    encoding.transfer_function == JXL_TRANSFER_FUNCTION_HLG)
+                    encoding.transfer_function = JXL_TRANSFER_FUNCTION_SRGB;
+                if (JxlDecoderSetPreferredColorProfile(d, &encoding) == JXL_DEC_SUCCESS)
+                    return;
+            }
+        }
+    }
+    JxlColorEncoding srgb;
+    JxlColorEncodingSetToSRGB(&srgb, s->gray);
+    JxlDecoderSetPreferredColorProfile(d, &srgb);
+}
+
 /* Reads basic information, colour, the Exif box and every frame's duration. */
 static bool scan(JXLSource *s)
 {
@@ -175,11 +201,8 @@ static bool scan(JXLSource *s)
             if (!IIOPlusCheckGeometry(s->width, s->height, s->sixteen ? 8 : 4, &row, NULL))
                 break;
         } else if (status == JXL_DEC_COLOR_ENCODING) {
-            if (s->convertToSRGB) {
-                JxlColorEncoding srgb;
-                JxlColorEncodingSetToSRGB(&srgb, s->gray);
-                JxlDecoderSetPreferredColorProfile(d, &srgb);
-            }
+            if (s->convertToSRGB)
+                setXYBOutput(d, s);
             size_t size = 0;
             if (JxlDecoderGetICCProfileSize(d, JXL_COLOR_PROFILE_TARGET_DATA, &size) == JXL_DEC_SUCCESS &&
                 size > 0 && size < (4u << 20)) {
@@ -341,11 +364,8 @@ static bool decodeJXL(void *context, uint8_t *pixels, size_t bytesPerRow)
     while (d) {
         JxlDecoderStatus status = JxlDecoderProcessInput(d);
         if (status == JXL_DEC_COLOR_ENCODING) {
-            if (s->convertToSRGB) {
-                JxlColorEncoding srgb;
-                JxlColorEncodingSetToSRGB(&srgb, s->gray);
-                JxlDecoderSetPreferredColorProfile(d, &srgb);
-            }
+            if (s->convertToSRGB)
+                setXYBOutput(d, s);
         } else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
             size_t needed;
             if (JxlDecoderImageOutBufferSize(d, &format, &needed) != JXL_DEC_SUCCESS ||
