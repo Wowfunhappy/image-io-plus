@@ -36,7 +36,9 @@ Each format is readable and writable by every application that uses ImageIO:
   display. Writers embed the source's profile. Lossy JPEG XL images whose colour is only an ICC
   profile (no structured colour encoding) are decoded to sRGB.
 * Launch Services knows the types: Finder, Preview, QuickLook and Safari treat these files as
-  images. A Spotlight importer supplies their dimensions, camera details and location.
+  images. They get a Preview document icon, and a login item makes Preview their default
+  application for each user who has not chosen another. A Spotlight importer supplies their
+  dimensions, camera details and location.
 * QuickLook and Preview show an animation's first frame. Both animate only GIFs: AppKit sets up
   frames only for sources of type `com.compuserve.gif` (`NSBitmapImageRep`), QuickLook's image
   view (ImageKit) animates only what ImageIO reports as GIF, and Preview's frame sidebar is

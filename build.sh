@@ -184,8 +184,21 @@ build_Types() {
     rm -rf "$bundle"
     mkdir -p "$bundle"
     plutil -lint "$ROOT/src/ImageIOPlusTypes.bundle/Info.plist" > /dev/null
-    cp "$ROOT/src/ImageIOPlusTypes.bundle/Info.plist" "$bundle/Info.plist"
+    # The standard layout: Launch Services finds UTTypeIconFile only in Contents/Resources.
+    mkdir -p "$bundle/Contents/Resources"
+    cp "$ROOT/src/ImageIOPlusTypes.bundle/Info.plist" "$bundle/Contents/Info.plist"
+    cp "$ROOT/src/ImageIOPlusTypes.bundle/Icons/"*.icns "$bundle/Contents/Resources/"
     echo "    STAGED ImageIOPlusTypes.bundle"
+}
+
+# Per-user login job that makes Preview the default application for the new types where none is set.
+build_Agent() {
+    local name=Wowfunhappy.imageioplus.defaultapp.plist
+    mkdir -p "$STAGE/Library/LaunchAgents"
+    plutil -lint "$ROOT/src/LaunchAgent/$name" > /dev/null
+    cp "$ROOT/src/LaunchAgent/$name" "$STAGE/Library/LaunchAgents/$name"
+    chmod 644 "$STAGE/Library/LaunchAgents/$name"
+    echo "    STAGED $name"
 }
 
 # Spotlight metadata for the new types (the system's Image.mdimporter lists its types explicitly).
@@ -242,9 +255,12 @@ check_exports() {
 }
 
 # The stage is the package payload root, so anything else in it would be installed. Stray files
-# (a "-" written by a Terminal defaults export, a .DS_Store, a removed component) fail the build.
+# (a "-" written by a Terminal defaults export, a removed component) fail the build.
 check_stage() {
     local expected extra
+    # Finder writes .DS_Store files whenever the stage is browsed (to add it to a package); they are
+    # window metadata, not payload.
+    find "$STAGE" -name .DS_Store -delete
     expected="$(printf '%s\n' \
         "${RES_DIR#/}/libImageIOPlus.dylib" "${RES_DIR#/}/libWebP.dylib" "${RES_DIR#/}/libAVIF.dylib" \
         "${RES_DIR#/}/libJXL.dylib" "${RES_DIR#/}/libHEIF.dylib" "${RES_DIR#/}/libSGI.dylib" \
@@ -252,7 +268,14 @@ check_stage() {
         "${RES_DIR#/}/libGIF.dylib" \
         "${RES_DIR#/}/libJP2.dylib" "${RES_DIR#/}/libJPEG.dylib" "${RES_DIR#/}/libOpenEXR.dylib" \
         "${RES_DIR#/}/libPng.dylib" "${RES_DIR#/}/libRadiance.dylib" "${RES_DIR#/}/libTIFF.dylib" \
-        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Info.plist \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Info.plist \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/avif.icns \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/heic.icns \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/heif.icns \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/jxl.icns \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/qoi.icns \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Contents/Resources/webp.icns \
+        Library/LaunchAgents/Wowfunhappy.imageioplus.defaultapp.plist \
         Library/Spotlight/ImageIOPlus.mdimporter/Contents/Info.plist \
         Library/Spotlight/ImageIOPlus.mdimporter/Contents/MacOS/ImageIOPlus | LC_ALL=C sort)"
     extra="$(cd "$STAGE" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort |
@@ -264,7 +287,7 @@ check_stage() {
     fi
 }
 
-COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF QOI SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
+COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF QOI SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Agent Importer Licenses}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"

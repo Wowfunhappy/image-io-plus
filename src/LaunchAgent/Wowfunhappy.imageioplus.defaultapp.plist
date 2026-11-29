@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+At each login, in the user's own session: makes Preview the default application for the image types
+ImageIO Plus adds, for each type that has no default application yet. A default the user chose (any
+installed application) is left alone. Defaults are per-user preferences, so a job is needed for
+accounts created after installation; the types themselves live in CoreTypes.bundle and survive
+Launch Services rebuilds (Safe Boot, lsregister -kill) without it.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>Wowfunhappy.imageioplus.defaultapp</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/python</string>
+		<string>-c</string>
+		<string>from LaunchServices import *
+TYPES = ('org.webmproject.webp', 'public.avif', 'public.jpeg-xl', 'public.heif', 'public.heic', 'org.qoiformat.qoi')
+PREVIEW = 'com.apple.Preview'
+
+def installed(bundle):
+    return bundle is not None and LSFindApplicationForInfo(kLSUnknownCreator, bundle, None, None, None)[0] == 0
+
+if installed(PREVIEW):
+    for uti in TYPES:
+        if not installed(LSCopyDefaultRoleHandlerForContentType(uti, kLSRolesAll)):
+            LSSetDefaultRoleHandlerForContentType(uti, kLSRolesAll, PREVIEW)
+</string>
+	</array>
+</dict>
+</plist>

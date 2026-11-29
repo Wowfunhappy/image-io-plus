@@ -21,6 +21,8 @@
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>webp.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>org.webmproject.webp</string>
 			<key>UTTypeDescription</key>
@@ -42,6 +44,8 @@
 			</dict>
 		</dict>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>avif.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>public.avif</string>
 			<key>UTTypeDescription</key>
@@ -65,6 +69,8 @@
 			</dict>
 		</dict>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>jxl.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>public.jpeg-xl</string>
 			<key>UTTypeDescription</key>
@@ -86,6 +92,8 @@
 			</dict>
 		</dict>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>heif.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>public.heif</string>
 			<key>UTTypeDescription</key>
@@ -110,6 +118,8 @@
 			</dict>
 		</dict>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>heic.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>public.heic</string>
 			<key>UTTypeDescription</key>
@@ -133,6 +143,8 @@
 			</dict>
 		</dict>
 		<dict>
+			<key>UTTypeIconFile</key>
+			<string>qoi.icns</string>
 			<key>UTTypeIdentifier</key>
 			<string>org.qoiformat.qoi</string>
 			<key>UTTypeDescription</key>
