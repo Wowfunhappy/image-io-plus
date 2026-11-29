@@ -237,11 +237,34 @@ check_exports() {
     return $status
 }
 
+# The stage is the package payload root, so anything else in it would be installed. Stray files
+# (a "-" written by a Terminal defaults export, a .DS_Store, a removed component) fail the build.
+check_stage() {
+    local expected extra
+    expected="$(printf '%s\n' \
+        "${RES_DIR#/}/libImageIOPlus.dylib" "${RES_DIR#/}/libWebP.dylib" "${RES_DIR#/}/libAVIF.dylib" \
+        "${RES_DIR#/}/libJXL.dylib" "${RES_DIR#/}/libHEIF.dylib" "${RES_DIR#/}/libSGI.dylib" \
+        "${RES_DIR#/}/libMPO.dylib" "${RES_DIR#/}/libPSD.dylib" "${RES_DIR#/}/libGIF.dylib" \
+        "${RES_DIR#/}/libJP2.dylib" "${RES_DIR#/}/libJPEG.dylib" "${RES_DIR#/}/libOpenEXR.dylib" \
+        "${RES_DIR#/}/libPng.dylib" "${RES_DIR#/}/libRadiance.dylib" "${RES_DIR#/}/libTIFF.dylib" \
+        System/Library/CoreServices/CoreTypes.bundle/Contents/Library/ImageIOPlusTypes.bundle/Info.plist \
+        Library/Spotlight/ImageIOPlus.mdimporter/Contents/Info.plist \
+        Library/Spotlight/ImageIOPlus.mdimporter/Contents/MacOS/ImageIOPlus | LC_ALL=C sort)"
+    extra="$(cd "$STAGE" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort |
+             LC_ALL=C comm -23 - <(printf '%s\n' "$expected"))"
+    if [ -n "$extra" ]; then
+        echo "UNEXPECTED FILES IN $STAGE (they would be installed; remove them):"
+        printf '%s\n' "$extra" | sed 's/^/    /'
+        return 1
+    fi
+}
+
 COMPONENTS="${*:-ImageIOPlus WebP AVIF JXL HEIF SGI MPO PSD JPEG TIFF GIF PNG Radiance OpenEXR JP2 Types Importer Licenses}"
 for component in $COMPONENTS; do
     echo "### $component"
     "build_$component"
 done
 check_exports
+check_stage
 (cd "$STAGE" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256) > "$OUT/SHA256SUMS"
 echo "### build OK -> $STAGE"
