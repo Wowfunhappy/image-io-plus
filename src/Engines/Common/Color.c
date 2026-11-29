@@ -203,7 +203,7 @@ static CFDataRef buildProfile(const Primaries *primaries, double (*transfer)(dou
     size_t descLength = strlen(description) + 1;
     size_t descSize = 12 + descLength + 4 + 4 + 2 + 1 + 67; /* textDescriptionType with empty Unicode and ScriptCode parts */
     size_t curvSize = 12 + CURVE_POINTS * 2;
-    size_t tagCount = gray ? 3 : 7;
+    size_t tagCount = gray ? 3 : 8; /* desc, wtpt and kTRC; or desc, wtpt, r/g/bXYZ and r/g/bTRC */
     size_t offset = 128 + 4 + tagCount * 12;
     size_t descOffset = offset; offset += (descSize + 3) & ~3u;
     size_t wtptOffset = offset; offset += 20;
